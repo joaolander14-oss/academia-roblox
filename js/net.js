@@ -2,8 +2,12 @@
    Cada jogador manda o próprio estado ~10×/s; o anfitrião repassa para os demais. */
 (function () {
 'use strict';
-const VER = 1, PREFIX = 'acadbloco-', MAXP = 6;
-const ICE = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }, { urls: 'stun:global.stun.twilio.com:3478' }, { urls: 'stun:stun.cloudflare.com:3478' }] };
+const VER = 2, PREFIX = 'acadbloco-', MAXP = 6;
+/* STUN sozinho NÃO atravessa NAT estrito / 4G / CGNAT (computadores em redes diferentes). Os servidores TURN abaixo
+   retransmitem o tráfego quando a conexão direta falha. */
+const ICE = { iceCandidatePoolSize: 4, iceServers: [
+  { urls: ['turn:openrelay.metered.ca:80', 'turn:openrelay.metered.ca:443', 'turn:openrelay.metered.ca:443?transport=tcp', 'turns:openrelay.metered.ca:443?transport=tcp'], username: 'openrelayproject', credential: 'openrelayproject' },
+  { urls: ['turn:global.relay.metered.ca:80', 'turn:global.relay.metered.ca:443?transport=tcp'], username: 'openrelayproject', credential: 'openrelayproject' },{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }, { urls: 'stun:global.stun.twilio.com:3478' }, { urls: 'stun:stun.cloudflare.com:3478' }] };
 const Net = { role: null, code: null, uid: Math.random().toString(36).slice(2, 10), status: '', names: {}, onState: null, onLeave: null, onStatus: null, onClear: null };
 let peer = null, conns = [], toHost = null;
 
@@ -47,7 +51,7 @@ Net.host = function (name) {
       });
     };
     make();
-    setTimeout(() => { if (!Net.role) rej(new Error('Tempo esgotado ao conectar ao servidor de salas.')); }, 12000);
+    setTimeout(() => { if (!Net.code) rej(new Error('Tempo esgotado ao conectar ao servidor de salas.')); }, 20000);
   })).then(code => {
     Net.role = 'host';
     peer.on('connection', c => {
@@ -88,8 +92,15 @@ Net.join = function (code, name) {
     const fail = m => { if (!done) { done = true; try { peer.destroy(); } catch (e) { } peer = null; rej(new Error(m)); } };
     peer.on('error', e => fail(e.type === 'peer-unavailable' ? 'Sala não encontrada. Confira o código.' : 'Erro de rede (' + e.type + ').'));
     peer.on('open', () => {
-      toHost = peer.connect(PREFIX + code, { reliable: true });
-      toHost.on('open', () => sendTo(toHost, { t: 'hello', uid: Net.uid, name: name, ver: VER }));
+      const dial = () => {
+        if (done) return;
+        try { if (toHost) toHost.close(); } catch (e) { }
+        toHost = peer.connect(PREFIX + code, { reliable: true });
+        toHost.on('open', () => { sendTo(toHost, { t: 'hello', uid: Net.uid, name: name, ver: VER }); const h = toHost; setTimeout(() => { if (!done && h === toHost) sendTo(h, { t: 'hello', uid: Net.uid, name: name, ver: VER }); }, 3000); });
+        toHost.on('error', () => { if (!done) setStatus('Conexão difícil, tentando de novo…'); });
+        wire(toHost);
+      };
+      const wire = () => {
       toHost.on('data', d => {
         if (!d) return;
         if (d.t === 'welcome') { if (!done) { done = true; Net.role = 'guest'; Net.code = code; Net.names[d.host] = 'Anfitrião'; setStatus('Sala ' + code + ' — conectado'); res(code); } }
@@ -98,8 +109,10 @@ Net.join = function (code, name) {
         else if (d.t === 'bye') { delete Net.names[d.u]; if (Net.onLeave) Net.onLeave(d.u); }
       });
       toHost.on('close', () => { if (Net.role === 'guest') { Net.leave(); setStatus('Desconectado da sala.'); } });
+      };
+      dial(); setTimeout(() => { if (!done) dial(); }, 9000);
     });
-    setTimeout(() => fail('Tempo esgotado. A sala existe?'), 12000);
+    setTimeout(() => fail('Tempo esgotado. Confira o código; se os dois estão em redes diferentes, tente de novo.'), 25000);
   }));
 };
 

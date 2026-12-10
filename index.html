@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Academia Bloco — treine, descanse, evolua</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:100%;height:100%;overflow:hidden;background:#9ec3e6;font-family:'Segoe UI',Arial,sans-serif;color:#fff;user-select:none}
+#game{position:fixed;inset:0}
+#game canvas{display:block;width:100%;height:100%}
+#hud{position:fixed;inset:0;pointer-events:none}
+.hidden{display:none!important}
+.panel{background:rgba(20,24,32,.78);border:2px solid rgba(255,255,255,.25);border-radius:12px;box-shadow:0 4px 14px rgba(0,0,0,.35)}
+button{pointer-events:auto;cursor:pointer;font-family:inherit}
+
+/* resistência */
+#stam{position:absolute;left:16px;top:14px;width:290px;padding:9px 12px 11px}
+#stam .lab{display:flex;justify-content:space-between;font-weight:800;font-size:13px;letter-spacing:1.5px;margin-bottom:6px;text-shadow:0 1px 2px #000}
+#stam .lab small{font-weight:600;opacity:.75;letter-spacing:.5px}
+.barW{position:relative;height:24px;background:#0d1016;border:2px solid #000;border-radius:8px;overflow:hidden}
+#stFill{height:100%;width:100%;background:linear-gradient(#7dff8a,#25b83a);transition:width .12s}
+#stTxt{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:13px;text-shadow:0 1px 2px #000}
+#stam.low .barW{animation:flash .5s infinite alternate}
+@keyframes flash{from{box-shadow:0 0 0 0 rgba(255,60,60,0)}to{box-shadow:0 0 12px 3px rgba(255,60,60,.9)}}
+#stState{margin-top:5px;font-size:12px;opacity:.9;height:15px}
+
+/* dica / toast */
+#hint{position:absolute;left:50%;bottom:130px;transform:translateX(-50%);padding:10px 20px;font-size:18px;font-weight:700;text-shadow:0 2px 3px #000;white-space:nowrap}
+#hint b{background:#fff;color:#111;padding:1px 9px;border-radius:6px;margin-right:6px;text-shadow:none}
+#toast{position:absolute;left:50%;top:70px;transform:translateX(-50%);font-size:22px;font-weight:800;text-shadow:0 2px 4px #000;text-align:center}
+#toast div{margin-top:6px;padding:6px 18px;border-radius:10px;background:rgba(20,24,32,.85);border:2px solid #ffd23c;animation:tin 2.6s forwards}
+@keyframes tin{0%{opacity:0;transform:translateY(-10px)}8%{opacity:1;transform:none}85%{opacity:1}100%{opacity:0}}
+#pops{position:absolute;left:50%;top:44%;transform:translateX(-50%);text-align:center}
+#pops div{font-size:20px;font-weight:800;color:#9dff9d;text-shadow:0 2px 3px #000,0 0 8px #000;animation:pop 1.6s forwards}
+@keyframes pop{0%{opacity:0;transform:translateY(20px) scale(.7)}15%{opacity:1;transform:none}100%{opacity:0;transform:translateY(-60px)}}
+
+/* treino */
+#train{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);width:560px;padding:12px 16px 12px;text-align:center}
+#trName{font-size:21px;font-weight:900;letter-spacing:.5px}
+#trChips{margin:6px 0 8px;display:flex;gap:6px;justify-content:center;flex-wrap:wrap}
+.chip{font-size:12px;font-weight:700;padding:3px 9px;border-radius:12px;background:#2d6a3d;border:1px solid #6fe28a}
+#trW{display:flex;align-items:center;justify-content:center;gap:14px;margin:4px 0}
+#trW button{width:46px;height:46px;font-size:28px;font-weight:900;border-radius:10px;border:2px solid #fff;background:#2b6be0;color:#fff}
+#trW button:hover{background:#3d82ff}
+#trW button:active{transform:scale(.94)}
+#wBox{min-width:190px}
+#wVal{font-size:34px;font-weight:900;line-height:1}
+#wVal small{font-size:15px;opacity:.8;margin-left:4px}
+#wCap{font-size:12px;opacity:.85;margin-top:2px}
+#wCap.over{color:#ff7b7b;font-weight:800;opacity:1}
+#trInfo{font-size:14px;margin-top:4px;opacity:.95}
+#trBar{height:8px;background:#0d1016;border-radius:6px;margin:8px 4px 4px;overflow:hidden}
+#trBarF{height:100%;width:0;background:#ffd23c}
+#trKeys{font-size:12px;opacity:.75;margin-top:6px}
+#trKeys b{background:rgba(255,255,255,.9);color:#111;padding:0 6px;border-radius:4px;margin:0 2px}
+
+/* corpo */
+#body{position:absolute;right:16px;top:14px;width:290px;padding:10px 12px}
+#body h3{font-size:14px;letter-spacing:1.5px;margin-bottom:8px;display:flex;justify-content:space-between}
+#body h3 small{opacity:.6;font-weight:600;letter-spacing:0}
+.mrow{margin-bottom:6px}
+.mrow .t{display:flex;justify-content:space-between;font-size:12px;font-weight:700}
+.mrow .t i{font-style:normal;opacity:.8}
+.mb{height:7px;background:#0d1016;border-radius:5px;overflow:hidden;margin-top:2px}
+.mb div{height:100%;background:linear-gradient(90deg,#ffb23c,#ff5a2c)}
+.mrow.res .mb div{background:linear-gradient(90deg,#4cc9ff,#2b6be0)}
+.mrow.tj .mb div{background:linear-gradient(90deg,#c58bff,#7a3fe0)}
+.mrow.act .t{color:#9dff9d}
+
+#help{position:absolute;left:16px;bottom:14px;padding:8px 12px;font-size:12px;line-height:1.55;opacity:.92}
+#help b{background:rgba(255,255,255,.9);color:#111;padding:0 5px;border-radius:4px}
+
+/* menu */
+#menu{position:fixed;inset:0;display:flex;align-items:center;justify-content:flex-start;padding-left:6vw;background:linear-gradient(90deg,rgba(10,14,22,.82) 0,rgba(10,14,22,.55) 42%,rgba(10,14,22,0) 70%)}
+#menuBox{width:420px}
+#menu h1{font-size:54px;font-weight:900;line-height:.95;letter-spacing:1px;text-shadow:0 4px 0 #1a3f8f,0 6px 14px rgba(0,0,0,.5);color:#ffd23c}
+#menu h1 span{display:block;color:#fff}
+#menu p.sub{margin:10px 0 18px;opacity:.9;font-size:15px}
+#menu label{display:block;font-size:12px;font-weight:800;letter-spacing:1.5px;margin:12px 0 5px;opacity:.85}
+#nameIn{width:100%;padding:10px 12px;font-size:17px;font-weight:700;border-radius:10px;border:2px solid #fff;background:rgba(0,0,0,.45);color:#fff;outline:none}
+.sw{display:flex;gap:8px;flex-wrap:wrap}
+.sw i{width:34px;height:34px;border-radius:8px;border:3px solid rgba(255,255,255,.35);cursor:pointer}
+.sw i.on{border-color:#fff;box-shadow:0 0 0 2px #2b6be0}
+#go{margin-top:20px;width:100%;padding:14px;font-size:22px;font-weight:900;border-radius:12px;border:3px solid #fff;background:linear-gradient(#3fcf5c,#1d9a3a);color:#fff;text-shadow:0 2px 3px rgba(0,0,0,.4)}
+#go:hover{filter:brightness(1.12)}
+#reset{margin-top:10px;background:none;border:none;color:#fff;opacity:.55;font-size:12px;text-decoration:underline}
+
+/* dinheiro / buffs / inventário */
+#money{position:absolute;right:16px;top:auto;bottom:14px;padding:8px 16px;font-size:24px;font-weight:900;color:#ffe46b;text-shadow:0 2px 3px #000}
+#money small{font-size:11px;display:block;font-weight:700;color:#fff;opacity:.7;letter-spacing:1px}
+#aurTag{position:absolute;left:16px;top:112px;padding:6px 12px;font-size:13px;font-weight:800}
+#aurTag b{color:#ffd23c}
+#buffs{position:absolute;left:322px;top:14px;display:flex;flex-direction:column;gap:4px}
+#buffs div{padding:3px 10px;border-radius:10px;font-size:12px;font-weight:700;background:rgba(20,24,32,.8);border:1px solid #6fe28a}
+#inv{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);display:flex;gap:6px}
+#inv .slot{pointer-events:auto;cursor:pointer;width:54px;height:54px;border-radius:10px;background:rgba(20,24,32,.8);border:2px solid rgba(255,255,255,.35);text-align:center;font-size:24px;line-height:36px;position:relative}
+#inv .slot:hover{border-color:#ffd23c}
+#inv .slot i{position:absolute;left:3px;top:0;font-size:10px;font-style:normal;opacity:.7;line-height:14px}
+#inv .slot b{position:absolute;right:3px;bottom:0;font-size:12px;line-height:14px}
+#inv .slot.empty{opacity:.35}
+.ov{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(5,8,14,.55);z-index:5}
+.ovBox{width:min(820px,94vw);max-height:90vh;overflow:auto;padding:18px 20px;background:rgba(24,28,38,.97);border:3px solid #ffd23c;border-radius:16px}
+.ovBox h2{font-size:26px;display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+.ovBox h2 .x{pointer-events:auto;font-size:22px;background:#d23b32;color:#fff;border:2px solid #fff;border-radius:8px;padding:0 12px}
+.tabs{display:flex;gap:8px;margin-bottom:12px}
+.tabs button{padding:8px 18px;font-size:16px;font-weight:800;border-radius:10px;border:2px solid #fff;background:#2d3340;color:#fff}
+.tabs button.on{background:#e08a00;border-color:#ffd23c}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px}
+.card{padding:10px 12px;border-radius:12px;background:#1b2029;border:2px solid #3a4152;position:relative}
+.card h4{font-size:15px;margin-bottom:3px}
+.card p{font-size:12px;opacity:.85;min-height:32px}
+.card .pr{margin-top:6px;display:flex;justify-content:space-between;align-items:center;font-weight:900;color:#ffe46b}
+.card button{padding:5px 12px;font-weight:800;border-radius:8px;border:2px solid #fff;background:#2fae55;color:#fff}
+.card button:disabled{background:#555;border-color:#888;opacity:.6;cursor:not-allowed}
+.card .rar{font-size:11px;font-weight:800;letter-spacing:1px}
+.card.cur{border-color:#ffd23c;box-shadow:0 0 12px rgba(255,210,60,.5)}
+.warn{background:#5a1f1f;border:2px solid #ff7b7b;border-radius:10px;padding:8px 12px;font-size:13px;margin-bottom:12px}
+table.tt{width:100%;border-collapse:collapse;font-size:15px;margin:8px 0}
+table.tt td,table.tt th{padding:5px 8px;border-bottom:1px solid #3a4152;text-align:left}
+table.tt tr.me{background:rgba(255,210,60,.15);font-weight:800}
+table.tt tr.out{opacity:.45}
+.btn{pointer-events:auto;padding:10px 22px;font-size:18px;font-weight:900;border-radius:10px;border:2px solid #fff;background:linear-gradient(#3fcf5c,#1d9a3a);color:#fff;margin:4px}
+.btn.red{background:linear-gradient(#e25b52,#a32b24)}
+.btn.blue{background:#2b6be0}
+#tourBar{position:absolute;left:50%;top:110px;transform:translateX(-50%);padding:10px 22px;text-align:center;font-size:18px;font-weight:800;min-width:420px}
+#tourBar small{display:block;font-size:12px;font-weight:600;opacity:.8}
+
+/* anatomia */
+#anat{position:absolute;right:16px;top:14px;width:340px;padding:12px 14px}
+#anTitle{font-size:26px;font-weight:900;line-height:1.1;color:#ffd23c;text-shadow:0 2px 3px #000;margin-bottom:4px}
+#anTitle small{display:block;font-size:11px;letter-spacing:2px;color:#fff;opacity:.7}
+#anFig{margin:2px 0 6px}
+.mz{fill:#3b4252;stroke:#5d6578;stroke-width:1.5}
+.mz.on{fill:#ff7a2c;stroke:#ffe08a;stroke-width:2.5;filter:drop-shadow(0 0 5px #ff7a2c)}
+.mz.beat{animation:beat .45s infinite alternate}
+@keyframes beat{from{fill:#ff7a2c}to{fill:#ffd23c}}
+.jt{fill:#394152;stroke:#6b7385;stroke-width:1}
+.jt.on.a{fill:#35e0ff;stroke:#fff;stroke-width:2;filter:drop-shadow(0 0 5px #35e0ff)}
+.jt.on.t{fill:#c58bff;stroke:#fff;stroke-width:2;filter:drop-shadow(0 0 5px #c58bff)}
+.ar{margin-bottom:5px}
+.ar .t{display:flex;justify-content:space-between;font-size:12px}
+.ar .t b{color:#ffb97a}.ar.x .t b{color:#cda8ff}
+.ar.x .mb div{background:linear-gradient(90deg,#c58bff,#7a3fe0)}
+#netTag{position:absolute;left:50%;top:14px;transform:translateX(-50%);padding:5px 14px;font-size:13px}
+#onl{margin-top:14px;padding:10px;border:2px dashed rgba(255,255,255,.35);border-radius:10px}
+#onl .row{display:flex;gap:6px;margin-top:6px}
+#onl input{flex:1;padding:7px 9px;font-size:15px;font-weight:700;border-radius:8px;border:2px solid #fff;background:rgba(0,0,0,.45);color:#fff;text-transform:uppercase;outline:none;min-width:0}
+#onl button{padding:7px 12px;font-weight:800;border-radius:8px;border:2px solid #fff;background:#2b6be0;color:#fff}
+#onSt{font-size:12px;margin-top:6px;opacity:.9;min-height:15px}
+</style>
+</head>
+<body>
+<div id="game"></div>
+
+<div id="hud" class="hidden">
+  <div id="stam" class="panel">
+    <div class="lab"><span>RESISTÊNCIA</span><small id="stLv">máx. 100</small></div>
+    <div class="barW"><div id="stFill"></div><div id="stTxt">100 / 100</div></div>
+    <div id="stState"></div>
+  </div>
+
+  <div id="body" class="panel"></div>
+  <div id="aurTag" class="panel">Aura: <b id="aurName">—</b> · <span id="aurMul">×1</span> · Média <b id="mediaV" style="color:#9dff9d">1.0</b></div>
+  <div id="buffs"></div>
+  <div id="money" class="panel"><small>DINHEIRO</small><span id="moneyV">$ 0</span></div>
+  <div id="inv"></div>
+  <div id="tourBar" class="panel hidden"></div>
+  <div id="anat" class="panel hidden"></div>
+  <div id="netTag" class="panel hidden"></div>
+
+  <div id="toast"></div>
+  <div id="pops"></div>
+  <div id="hint" class="hidden"></div>
+
+  <div id="train" class="panel hidden">
+    <div id="trName">Supino reto</div>
+    <div id="trChips"></div>
+    <div id="trW">
+      <button id="wMinus">−</button>
+      <div id="wBox"><div id="wVal">20<small>kg</small></div><div id="wCap"></div></div>
+      <button id="wPlus">+</button>
+    </div>
+    <div id="trBar"><div id="trBarF"></div></div>
+    <div id="trInfo"></div>
+    <div id="trKeys"></div>
+  </div>
+
+  <div id="help" class="panel">
+    <b>WASD</b> andar &nbsp; <b>Shift</b> correr &nbsp; <b>Espaço</b> pular<br>
+    <b>E</b> usar / entrar &nbsp; <b>F</b> posar &nbsp; <b>Tab</b> corpo &nbsp; <b>1-9</b> itens<br>
+    <b>Arrastar</b> câmera &nbsp; <b>Roda</b> zoom
+  </div>
+</div>
+
+
+<div id="shop" class="ov hidden"><div class="ovBox">
+  <h2><span id="shTitle">🛒 LOJA DO BLOCO</span><span id="shMoney" style="color:#ffe46b"></span><button class="x" id="shX">✕</button></h2>
+  <div class="tabs"><button id="tabC" class="on">Consumíveis</button><button id="tabA">Auras</button></div>
+  <div id="shBody"></div>
+</div></div>
+
+<div id="maps" class="ov hidden"><div class="ovBox">
+  <h2><span>🚌 ÔNIBUS — TROCAR DE ACADEMIA</span><button class="x" id="mapsX">✕</button></h2>
+  <div id="mapsBody"></div>
+</div></div>
+
+<div id="tour" class="ov hidden"><div class="ovBox">
+  <h2><span>🏆 TORNEIO DO BLOCO</span><button class="x" id="tourX">✕</button></h2>
+  <div id="tourBody"></div>
+</div></div>
+
+<div id="menu">
+  <div id="menuBox">
+    <h1>ACADEMIA<span>BLOCO</span></h1>
+    <p class="sub">Treine músculos, tendões e articulações em 3 setores, ganhe dinheiro no torneio e compre auras lendárias na loja. Cuidado com a resistência!</p>
+    <label>NOME</label>
+    <input id="nameIn" maxlength="14" value="Bloquinho">
+    <label>COR DA PELE</label>
+    <div class="sw" id="swSkin"></div>
+    <label>COR DO SHORT</label>
+    <div class="sw" id="swShorts"></div>
+    <div id="onl"><b style="font-size:12px;letter-spacing:1.5px">🌐 MODO ONLINE (opcional)</b>
+      <div class="row"><button id="onHost">Criar sala</button><input id="onCode" maxlength="6" placeholder="CÓDIGO"><button id="onJoin">Entrar</button></div>
+      <div id="onSt"></div></div>
+    <button id="go">ENTRAR NA ACADEMIA</button>
+    <p style="margin-top:14px;font-size:10px;opacity:.55;line-height:1.4">Modelo "Roblox-Boy" por Roblox (CC-BY-4.0, sketchfab.com/Robloxs). Esqueleto e músculos criados para este jogo.</p>
+    <button id="reset">apagar progresso salvo</button>
+  </div>
+</div>
+
+<script src="lib/three.min.js"></script>
+<script src="js/boy_data.js?v=5"></script>
+<script src="js/rig.js?v=5"></script>
+<script src="js/aura.js?v=5"></script>
+<script src="js/maps.js?v=5"></script>
+<script src="js/net.js?v=5"></script>
+<script src="js/world.js?v=5"></script>
+<script src="js/gym.js?v=5"></script>
+<script src="js/tourney.js?v=5"></script>
+<script src="js/main.js?v=5"></script>
+</body>
+</html>

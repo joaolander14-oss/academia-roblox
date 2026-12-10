@@ -1,0 +1,435 @@
+/* rig.js — personagem Roblox R15 (modelo "Roblox-Boy", CC-BY-4.0, Roblox)
+   A malha original é uma peça única sem ossos: foi separada em 13 segmentos (tronco, cabeça,
+   braço/antebraço, coxa/canela/pé) e montada num esqueleto de ossos com IK de 2 segmentos.
+   Os músculos crescem deformando os vértices de cada segmento. */
+(function () {
+'use strict';
+const T = THREE, B = window.BOY;
+
+const MUSCLES = ['peito', 'costas', 'ombros', 'biceps', 'triceps', 'antebraco', 'abdomen', 'quadriceps', 'posterior', 'panturrilha'];
+const MNAME = {
+  peito: 'Peito', costas: 'Costas', ombros: 'Ombros', biceps: 'Bíceps', triceps: 'Tríceps', antebraco: 'Antebraço',
+  abdomen: 'Abdômen', quadriceps: 'Quadríceps', posterior: 'Posterior / Glúteos', panturrilha: 'Panturrilha'
+};
+const H0 = 2.15;                 // altura do quadril em pé (piso até a pelve)
+const ANK = -B.J.leg0.soleY;     // do tornozelo até a sola
+const SHY = 1.5;                 // altura do ombro acima da pelve
+
+const bump = (t, c, w) => { const d = (t - c) / w; return Math.max(0, 1 - d * d); };
+const cl = (v, a, b) => Math.max(a, Math.min(b, v));
+function shade(hex, f) {
+  const c = new T.Color(hex);
+  c.r = Math.min(1, c.r * f); c.g = Math.min(1, c.g * f); c.b = Math.min(1, c.b * f);
+  return c;
+}
+
+/* ---------- rosto (canvas 512, mesma UV do modelo) ---------- */
+function drawFace(g, kind) {
+  g.fillStyle = '#fff'; g.fillRect(0, 0, 512, 512);
+  g.fillStyle = '#111'; g.strokeStyle = '#111'; g.lineCap = 'round';
+  const ex = [172, 196], ey = 334, cx = 185, my = 276;
+  g.save();
+  if (kind === 'effort') {
+    g.lineWidth = 6;
+    g.beginPath(); g.moveTo(160, 316); g.lineTo(178, 326); g.stroke();
+    g.beginPath(); g.moveTo(210, 316); g.lineTo(192, 326); g.stroke();
+    g.fillRect(163, 336, 16, 5); g.fillRect(191, 336, 16, 5);
+    g.fillStyle = '#fff'; g.fillRect(cx - 20, my - 12, 40, 14);
+    g.lineWidth = 3; g.strokeRect(cx - 20, my - 12, 40, 14);
+    g.beginPath(); g.moveTo(cx - 20, my - 5); g.lineTo(cx + 20, my - 5); g.stroke();
+  } else if (kind === 'tired') {
+    g.lineWidth = 5;
+    g.beginPath(); g.moveTo(160, 334); g.lineTo(182, 334); g.stroke();
+    g.beginPath(); g.moveTo(188, 334); g.lineTo(210, 334); g.stroke();
+    g.beginPath(); g.ellipse(cx, my - 6, 8, 11, 0, 0, Math.PI * 2); g.fill();
+    g.fillStyle = '#6ec6ff'; g.beginPath(); g.ellipse(222, 316, 4, 8, 0, 0, Math.PI * 2); g.fill();
+  } else {
+    ex.forEach(x => { g.beginPath(); g.ellipse(x - (x < 185 ? 4 : -4) + (x < 185 ? 0 : 0), ey, 4, 11, 0, 0, Math.PI * 2); g.fill(); });
+    g.lineWidth = 5;
+    g.beginPath(); g.moveTo(cx - 22, my + 10); g.quadraticCurveTo(cx, my - 18, cx + 22, my + 10); g.stroke();
+  }
+  g.restore();
+}
+
+/* ---------- IK ---------- */
+const _a = new T.Vector3(), _b = new T.Vector3(), _d1 = new T.Vector3(), _d2 = new T.Vector3();
+const _S = new T.Vector3(), _E = new T.Vector3(), _T2 = new T.Vector3(), _pp = new T.Vector3(), _f = new T.Vector3();
+const _x = new T.Vector3(), _y = new T.Vector3(), _z = new T.Vector3();
+const _m = new T.Matrix4();
+const _q1 = new T.Quaternion(), _q2 = new T.Quaternion(), _pq = new T.Quaternion(), _tq = new T.Quaternion();
+const _eu = new T.Euler();
+
+function basisQuat(d, zsrc, out) {
+  _y.copy(d).negate();
+  _z.copy(zsrc).addScaledVector(d, -zsrc.dot(d));
+  if (_z.lengthSq() < 1e-8) {
+    _z.set(0, 0, 1).addScaledVector(d, -d.z);
+    if (_z.lengthSq() < 1e-8) _z.set(1, 0, 0).addScaledVector(d, -d.x);
+  }
+  _z.normalize();
+  _x.crossVectors(_y, _z);
+  _m.makeBasis(_x, _y, _z);
+  return out.setFromRotationMatrix(_m);
+}
+
+const V3 = a => new T.Vector3(a[0], a[1], a[2]);
+
+class Char {
+  constructor(o) {
+    o = o || {};
+    this.opts = { skin: o.skin || '#f2c14e', shorts: o.shorts || '#2a6fdb', hair: o.hair || '#3b2a1a' };
+    this.m = {}; this.pump = {};
+    MUSCLES.forEach(k => { this.m[k] = (o.m && o.m[k]) || 0; this.pump[k] = 0; });
+    this.dim = {};
+    this.faceKind = 'smile';
+    this.dirty = true;
+    this.root = new T.Group();
+    this.root.rotation.order = 'YXZ';
+    this._build();
+    this._initCaps();
+    this.applyMuscles();
+  }
+
+  _part(name, parent, matr) {
+    const d = B.parts[name];
+    const g = new T.BufferGeometry();
+    const pos = new Float32Array(d.p);
+    g.setAttribute('position', new T.BufferAttribute(pos.slice(), 3));
+    g.setAttribute('normal', new T.BufferAttribute(new Float32Array(d.n), 3));
+    g.setAttribute('uv', new T.BufferAttribute(new Float32Array(d.u), 2));
+    g.setIndex(d.i);
+    const mesh = new T.Mesh(g, matr || this.mat);
+    mesh.castShadow = true; mesh.frustumCulled = false;
+    parent.add(mesh);
+    const rec = { mesh, rest: pos, cz: d.cz, geo: g };
+    this.parts[name] = rec;
+    return rec;
+  }
+
+  _build() {
+    const O = this.opts, R = this.root, J = B.J;
+    this.faceCv = document.createElement('canvas'); this.faceCv.width = this.faceCv.height = 512;
+    this.faceTex = new T.CanvasTexture(this.faceCv);
+    this.faceTex.flipY = false; this.faceTex.anisotropy = 4;
+    drawFace(this.faceCv.getContext('2d'), 'smile');
+    this.mat = new T.MeshLambertMaterial({ color: O.skin, map: this.faceTex, side: T.DoubleSide });
+    this.mShorts = new T.MeshLambertMaterial({ color: O.shorts });
+    this.mHair = new T.MeshLambertMaterial({ color: O.hair });
+    this.mShoe = new T.MeshLambertMaterial({ color: 0xf2f2f2 });
+    this.mSkin = new T.MeshLambertMaterial({ color: O.skin });
+    this.parts = {};
+
+    const tp = this.torso = new T.Group(); R.add(tp);
+    this._part('torso', tp);
+    this.waist = new T.Mesh(new T.BoxGeometry(1, 1, 1), this.mShorts); this.waist.castShadow = true; tp.add(this.waist);
+
+    const head = this.head = new T.Group(); head.position.set(J.head[0], J.head[1], J.head[2]); tp.add(head);
+    this._part('head', head);
+    const hairTop = new T.Mesh(new T.BoxGeometry(1.3, .34, 1.3), this.mHair); hairTop.position.set(0, 1.02, 0);
+    const hairBack = new T.Mesh(new T.BoxGeometry(1.3, .75, .3), this.mHair); hairBack.position.set(0, .72, -.58);
+    const hairFront = new T.Mesh(new T.BoxGeometry(1.3, .1, .3), this.mHair); hairFront.position.set(0, 1.0, .5);
+    [hairTop, hairBack, hairFront].forEach(m => { m.castShadow = true; head.add(m); });
+
+    this.arms = [];
+    [0, 1].forEach(s => {
+      const A = J['arm' + s];
+      const up = new T.Group(); up.position.set(A.sh[0], A.sh[1], A.sh[2]); tp.add(up);
+      const a = { s: s ? -1 : 1, up, L1: A.L1, L2: A.L2, x0: A.sh[0] };
+      this._part('armU' + s, up);
+      const lo = a.lo = new T.Group(); lo.position.set(A.elb[0], A.elb[1], A.elb[2]); up.add(lo);
+      this._part('armL' + s, lo);
+      a.hand = new T.Object3D(); a.hand.position.set(A.hand[0], A.hand[1], A.hand[2]); lo.add(a.hand);
+      this.arms.push(a);
+    });
+
+    this.legs = [];
+    [0, 1].forEach(s => {
+      const Lg = J['leg' + s];
+      const up = new T.Group(); up.position.set(Lg.hip[0], Lg.hip[1], Lg.hip[2]); R.add(up);
+      const l = { s: s ? -1 : 1, up, L1: Lg.L1, L2: Lg.L2, x0: Lg.hip[0] };
+      this._part('legU' + s, up);
+      l.short = new T.Mesh(new T.BoxGeometry(1, 1, 1), this.mShorts); l.short.castShadow = true; up.add(l.short);
+      const lo = l.lo = new T.Group(); lo.position.set(Lg.knee[0], Lg.knee[1], Lg.knee[2]); up.add(lo);
+      this._part('legL' + s, lo);
+      const foot = l.foot = new T.Group(); foot.position.set(Lg.ankle[0], Lg.ankle[1], Lg.ankle[2]); lo.add(foot);
+      this._part('foot' + s, foot, this.mShoe);
+      this.legs.push(l);
+    });
+  }
+
+  setColors(skin, shorts, hair) {
+    if (skin) { this.opts.skin = skin; this.mat.color.set(skin); this.mSkin.color.set(skin); }
+    if (shorts) { this.opts.shorts = shorts; this.mShorts.color.set(shorts); }
+    if (hair) { this.opts.hair = hair; this.mHair.color.set(hair); }
+  }
+  setFace(kind, force) {
+    if (kind === this.faceKind && !force) return;
+    this.faceKind = kind;
+    drawFace(this.faceCv.getContext('2d'), kind);
+    this.faceTex.needsUpdate = true;
+  }
+  setMuscles(m) { MUSCLES.forEach(k => { this.m[k] = m[k] || 0; }); this.dirty = true; }
+  pumpUp(keys, amt) { keys.forEach(k => { this.pump[k] = Math.min(.14, this.pump[k] + amt); }); this.dirty = true; }
+  tick(dt) {
+    let any = false;
+    for (const k of MUSCLES) if (this.pump[k] > 0) { this.pump[k] = Math.max(0, this.pump[k] - dt * .004); any = true; }
+    if (any || this.dirty) this.applyMuscles();
+  }
+
+  /* deforma os vértices de um segmento: sx = largura, sf = frente (+Z), sb = costas (-Z) em função de y */
+  _def(name, fn) {
+    const r = this.parts[name], a = r.geo.attributes.position.array, s = r.rest, cz = r.cz;
+    const sc = [0, 0, 0];
+    for (let i = 0; i < a.length; i += 3) {
+      const y = s[i + 1];
+      fn(y, sc);
+      const z = s[i + 2] - cz;
+      a[i] = s[i] * sc[0];
+      a[i + 1] = y;
+      a[i + 2] = cz + z * (z > 0 ? sc[1] : sc[2]);
+    }
+    r.geo.attributes.position.needsUpdate = true;
+  }
+  _ext(name, f) { // extremos de z numa faixa de y
+    const a = this.parts[name].geo.attributes.position.array;
+    let mx = -9, mn = 9;
+    for (let i = 0; i < a.length; i += 3) if (f(a[i + 1])) { if (a[i + 2] > mx) mx = a[i + 2]; if (a[i + 2] < mn) mn = a[i + 2]; }
+    return [mn, mx];
+  }
+
+  applyMuscles() {
+    this.dirty = false;
+    const Mv = k => Math.min(1.15, this.m[k] + this.pump[k]);
+    const pe = Mv('peito'), ba = Mv('costas'), de = Mv('ombros'), bi = Mv('biceps'), tr = Mv('triceps'), fo = Mv('antebraco');
+    const ab = Mv('abdomen'), qu = Mv('quadriceps'), po = Mv('posterior'), ca = Mv('panturrilha');
+    const D = this.dim, J = B.J;
+    // base "magrinho": tudo começa mais fino que o modelo original
+    const TB = .9, AB = .8, LB = .84;
+
+    // tronco
+    this._def('torso', (y, s) => {
+      const cp = bump(y, 1.25, .62), ap = bump(y, .38, .5), bp = bump(y, 1.1, .75), gp = bump(y, .0, .4);
+      s[0] = (TB + .1) + .2 * ba * bump(y, 1.1, .65) + .05 * pe * cp;
+      s[1] = TB + .08 + .55 * pe * cp + .45 * ab * ap;
+      s[2] = TB + .08 + .6 * ba * bp + .7 * po * gp;
+    });
+    // braços
+    const armU = (y, s) => {
+      const t = cl(-y / .854, 0, 1), b = bump(t, .5, .62), dl = bump(t, .02, .45);
+      s[0] = AB + .55 * ((bi + tr) / 2) * b + .6 * de * dl;
+      s[1] = AB + .85 * bi * b + .55 * de * dl;
+      s[2] = AB + .9 * tr * b + .55 * de * dl;
+    };
+    const armL = (y, s) => {
+      const t = cl(-y / .75, 0, 1), fb = bump(t, .35, .62) * (y > -.9 ? 1 : 0) * cl((-.62 - y) / -.3 + 1, 0, 1);
+      const k = (AB - 1 + .8 * fo) * fb + 1;
+      s[0] = k; s[1] = k; s[2] = k;
+    };
+    const legU = (y, s) => {
+      const t = cl(-y / 1.1, 0, 1), b = bump(t, .42, .62);
+      s[0] = LB + .5 * ((qu + po) / 2) * b;
+      s[1] = LB + .85 * qu * b;
+      s[2] = LB + .85 * po * b;
+    };
+    const legL = (y, s) => {
+      const t = cl(-y / .64, 0, 1), b = bump(t, .3, .5);
+      s[0] = LB + .1 + .45 * ca * b;
+      s[1] = LB + .1 + .25 * ca * b;
+      s[2] = LB + .1 + 1.0 * ca * b;
+    };
+    [0, 1].forEach(i => {
+      this._def('armU' + i, armU); this._def('armL' + i, armL);
+      this._def('legU' + i, legU); this._def('legL' + i, legL);
+    });
+
+    // posições dos pivôs conforme a largura
+    const dsh = Math.max(.17 * ba + .02, .3 * de * .5);
+    this.arms.forEach(a => { a.up.position.x = a.x0 + (a.x0 > 0 ? 1 : -1) * dsh; });
+    const dleg = .13 * ((qu + po) / 2);
+    this.legs.forEach(l => { l.up.position.x = l.x0 + (l.x0 > 0 ? 1 : -1) * dleg; });
+
+    // extremos reais (para poses)
+    const cz = this.parts.torso.cz;
+    const fc = this._ext('torso', y => y > .85 && y < 1.7)[1], fa = this._ext('torso', y => y > .1 && y < .8)[1];
+    const bu = this._ext('torso', y => y > .5 && y < 1.7)[0], bg = this._ext('torso', y => y < .4)[0];
+    D.frontChest = fc; D.frontAbs = fa; D.backUp = -bu; D.backLow = -bg;
+    D.chestT = fc - .5; D.absT = fa - .5; D.backT = -bu - .5; D.gluteT = -bg - .5;
+    D.lieT = Math.max(D.backT, D.gluteT);
+    const tq = this._ext('legU0', y => y < -.1 && y > -.9);
+    D.quadT = tq[1] - .5; D.hamT = -tq[0] - .5; D.thighT = (tq[1] - tq[0]);
+    D.px = this.arms[0].up.position.x; D.legPx = this.legs[0].up.position.x;
+    D.girth = Math.max(bi, tr, de, ba);
+
+    // shorts / cintura (acompanham a musculatura)
+    const wF = cz + (.6 - cz) * (TB + .08 + .45 * ab * bump(.15, .38, .5)) + .04;
+    const wB = cz - (cz + .51) * (TB + .08 + .7 * po * bump(.15, 0, .4)) - .04;
+    this.waist.scale.set(1.86 * (TB + .1) + .08, .62, wF - wB);
+    this.waist.position.set(0, .13, (wF + wB) / 2);
+    this.legs.forEach(l => {
+      const t = .25;
+      const sx = LB + .5 * ((qu + po) / 2) * bump(t, .42, .62), sf = LB + .85 * qu * bump(t, .42, .62), sb = LB + .85 * po * bump(t, .42, .62);
+      const czl = this.parts['legU0'].cz;
+      const F = czl + (.38 - czl) * sf + .04, Bk = czl + (-.38 - czl) * sb - .04;
+      l.short.scale.set(.76 * sx + .08, .72, F - Bk);
+      l.short.position.set(0, -.2, (F + Bk) / 2);
+    });
+    this._caps();
+  }
+
+
+  /* ---------- tampas de junta: esferas de pele que preenchem as frestas nos cotovelos, joelhos etc. ---------- */
+  _initCaps() {
+    const J = B.J, geo = new T.SphereGeometry(1, 12, 9);
+    this.caps = [];
+    const sel = (part, f) => { const a = this.parts[part].rest, ids = []; for (let i = 0; i < a.length; i += 3) if (f(a[i + 1])) ids.push(i); return ids; };
+    const add = (grp, srcs) => {
+      const mesh = new T.Mesh(geo, this.mSkin); mesh.castShadow = true; mesh.frustumCulled = false; grp.add(mesh);
+      this.caps.push({ mesh, srcs });
+    };
+    [0, 1].forEach(s => {
+      const A = J['arm' + s], Lg = J['leg' + s];
+      const arm = this.arms[s], leg = this.legs[s];
+      add(arm.up, [{ p: 'armU' + s, ids: sel('armU' + s, y => y > -.3), off: [0, 0, 0] }]);
+      add(arm.lo, [{ p: 'armU' + s, ids: sel('armU' + s, y => y < A.elb[1] + .3), off: A.elb }, { p: 'armL' + s, ids: sel('armL' + s, y => y > -.3), off: [0, 0, 0] }]);
+      add(leg.up, [{ p: 'legU' + s, ids: sel('legU' + s, y => y > -.3), off: [0, 0, 0] }]);
+      add(leg.lo, [{ p: 'legU' + s, ids: sel('legU' + s, y => y < Lg.knee[1] + .3), off: Lg.knee }, { p: 'legL' + s, ids: sel('legL' + s, y => y > -.3), off: [0, 0, 0] }]);
+      add(leg.foot, [{ p: 'legL' + s, ids: sel('legL' + s, y => y < Lg.ankle[1] + .25), off: Lg.ankle }, { p: 'foot' + s, ids: sel('foot' + s, y => y > -.25), off: [0, 0, 0] }]);
+    });
+  }
+  _caps() {
+    for (const c of this.caps) {
+      let x0 = 9, x1 = -9, z0 = 9, z1 = -9;
+      for (const sr of c.srcs) {
+        const a = this.parts[sr.p].geo.attributes.position.array, o = sr.off;
+        for (const i of sr.ids) {
+          const x = a[i] - o[0], z = a[i + 2] - o[2];
+          if (x < x0) x0 = x; if (x > x1) x1 = x; if (z < z0) z0 = z; if (z > z1) z1 = z;
+        }
+      }
+      const hx = (x1 - x0) / 2 * .97, hz = (z1 - z0) / 2 * .97;
+      c.mesh.position.set((x0 + x1) / 2, 0, (z0 + z1) / 2);
+      c.mesh.scale.set(hx, Math.min(hx, hz) * .98, hz);
+    }
+  }
+
+  /* ---------- poses ---------- */
+  place(x, y, z, yaw, rx) {
+    this.root.position.set(x, y, z);
+    this.root.rotation.set(rx || 0, yaw || 0, 0);
+    this.root.updateMatrixWorld(true);
+  }
+  resetLimbs() {
+    this.torso.rotation.set(0, 0, 0);
+    this.head.rotation.set(0, 0, 0);
+    this.arms.forEach(a => { a.up.rotation.set(0, 0, 0); a.lo.rotation.set(0, 0, 0); });
+    this.legs.forEach(l => { l.up.rotation.set(0, 0, 0); l.lo.rotation.set(0, 0, 0); l.foot.rotation.set(0, 0, 0); });
+  }
+  fk(t, amp, run, time) {
+    const s = Math.sin(t), c = Math.cos(t);
+    const g = this.dim.girth || 0;
+    const abd = .05 + .1 * g;
+    const A = run ? 1.05 : .72;
+    const L = this.legs, R = this.arms;
+    // pernas: quadril + joelho dobra na fase de balanço + tornozelo mantém a sola quase plana
+    const hip = [-s * A * amp, s * A * amp];
+    const kn = [Math.max(0, c), Math.max(0, -c)].map((v, i) => amp * ((run ? 1.5 : .8) * Math.pow(v, .8) + (run ? .18 : .08) * (1 - v)));
+    for (let i = 0; i < 2; i++) {
+      L[i].up.rotation.set(hip[i], 0, (i ? -1 : 1) * .02 * amp);
+      L[i].lo.rotation.set(kn[i], 0, 0);
+      L[i].foot.rotation.set(-(hip[i] + kn[i]) * .55 + (run ? -.12 : 0) * amp, 0, 0);
+    }
+    // braços: ombro balança contra a perna; cotovelo flexiona mais quando o braço vai à frente
+    const idle = (1 - amp) * .03 * Math.sin((time || 0) * 1.6);
+    const sw = [s * A * .9 * amp + idle, -s * A * .9 * amp - idle];
+    for (let i = 0; i < 2; i++) {
+      const fw = Math.max(0, -sw[i]) / Math.max(.3, A * .9);
+      R[i].up.rotation.set(sw[i], 0, (i ? -1 : 1) * (abd + .05 * amp * Math.abs(c)));
+      R[i].lo.rotation.set(-(run ? 1.0 + .5 * fw : .12 + amp * (.2 + .5 * fw)) * (amp > .02 ? 1 : .3) - (1 - amp) * .1, 0, 0);
+    }
+    // tronco: torção contrária ao quadril, leve inclinação e balanço lateral; cabeça estabiliza
+    const tw = -s * (run ? .3 : .17) * amp;
+    this.torso.rotation.set(run ? .2 * amp : .03 * amp, tw, .035 * c * amp);
+    this.head.rotation.set(-(run ? .12 : .02) * amp, -tw * .7, -.035 * c * amp);
+  }
+
+  _toWorld(v, out) { return this.root.parent ? this.root.parent.localToWorld(out.copy(v)) : out.copy(v); }
+  _dirWorld(v, out) { return this.root.parent ? out.copy(v).transformDirection(this.root.parent.matrixWorld) : out.copy(v).normalize(); }
+  _toLocal(v) { return this.root.parent ? this.root.parent.worldToLocal(v) : v; }
+
+  _ik(limb, tgt, pole, leg) {
+    const up = limb.up, lo = limb.lo;
+    const L1 = limb.L1, L2 = limb.L2;
+    const sign = leg ? 1 : -1;
+    up.getWorldPosition(_S);
+    this._toWorld(tgt, _a);
+    this._dirWorld(pole, _pp);
+    _b.subVectors(_a, _S);
+    let dist = _b.length();
+    if (dist < 1e-5) { _b.set(0, -1, 0); dist = 1e-5; } else _b.multiplyScalar(1 / dist);
+    const maxR = L1 + L2 - 1e-3, minR = Math.abs(L1 - L2) + 1e-2;
+    dist = Math.min(maxR, Math.max(minR, dist));
+    const aa = (L1 * L1 - L2 * L2 + dist * dist) / (2 * dist);
+    const h = Math.sqrt(Math.max(L1 * L1 - aa * aa, 0));
+    _pp.addScaledVector(_b, -_pp.dot(_b));
+    if (_pp.lengthSq() < 1e-6) { _pp.set(0, 0, 1).addScaledVector(_b, -_b.z); if (_pp.lengthSq() < 1e-6) _pp.set(1, 0, 0); }
+    _pp.normalize();
+    _E.copy(_S).addScaledVector(_b, aa).addScaledVector(_pp, h);
+    _T2.copy(_S).addScaledVector(_b, dist);
+    _d1.subVectors(_E, _S).normalize();
+    _d2.subVectors(_T2, _E).normalize();
+    _f.copy(_pp).multiplyScalar(sign);
+    basisQuat(_d1, _f, _q1);
+    up.parent.getWorldQuaternion(_pq);
+    up.quaternion.copy(_pq).invert().multiply(_q1);
+    basisQuat(_d2, _f, _q2);
+    lo.quaternion.copy(_q1).invert().multiply(_q2);
+  }
+  reachArm(i, tgt, pole) { this.torso.updateWorldMatrix(true, false); this._ik(this.arms[i], tgt, pole, false); }
+  // tgt = posição da SOLA do pé
+  reachLeg(i, tgt, pole, flat) {
+    this.root.updateWorldMatrix(true, false);
+    const l = this.legs[i];
+    this._ik(l, new T.Vector3(tgt.x, tgt.y + ANK, tgt.z), pole, true);
+    if (flat !== false) {
+      l.lo.updateWorldMatrix(true, false);
+      l.lo.getWorldQuaternion(_q1);
+      const par = this.root.parent ? this.root.parent.getWorldQuaternion(_tq) : _tq.identity();
+      _eu.setFromQuaternion(par, 'YXZ');
+      const yaw = _eu.y + this.root.rotation.y;
+      _q2.setFromEuler(_eu.set(0, yaw, 0));
+      l.foot.quaternion.copy(_q1).invert().multiply(_q2);
+    } else l.foot.rotation.set(.5, 0, 0);
+  }
+  sh(i) { this.torso.updateWorldMatrix(true, false); const v = this.arms[i].up.getWorldPosition(new T.Vector3()); return this._toLocal(v); }
+  hand(i) { const v = this.arms[i].hand.getWorldPosition(new T.Vector3()); return this._toLocal(v); }
+  tpt(x, y, z) { this.torso.updateWorldMatrix(true, false); return this._toLocal(this.torso.localToWorld(new T.Vector3(x, y, z))); }
+  tdir(x, y, z) {
+    this.torso.updateWorldMatrix(true, false);
+    const v = new T.Vector3(x, y, z).transformDirection(this.torso.matrixWorld);
+    if (this.root.parent) { const iq = this.root.parent.getWorldQuaternion(new T.Quaternion()).invert(); v.applyQuaternion(iq); }
+    return v;
+  }
+  headWorld() { return this.head.localToWorld(new T.Vector3(0, 1.3, 0)); }
+
+  _nodes() {
+    if (this._nl) return this._nl;
+    const l = [this.root, this.torso, this.head];
+    this.arms.forEach(a => l.push(a.up, a.lo));
+    this.legs.forEach(g => l.push(g.up, g.lo, g.foot));
+    return (this._nl = l);
+  }
+  snapshot() { return this._nodes().map(n => ({ p: n.position.clone(), q: n.quaternion.clone() })); }
+  blendFrom(snap, k) {
+    const nl = this._nodes();
+    for (let i = 0; i < nl.length; i++) {
+      const n = nl[i], s = snap[i];
+      _q1.copy(n.quaternion);
+      n.quaternion.slerpQuaternions(s.q, _q1, k);
+      if (i === 0) n.position.lerpVectors(s.p, n.position.clone(), k);
+    }
+    this.root.updateMatrixWorld(true);
+  }
+}
+
+window.Rig = { Char, MUSCLES, MNAME, H0, ANK, SHY };
+})();

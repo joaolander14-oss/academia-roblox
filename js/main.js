@@ -1,0 +1,1003 @@
+/* main.js — jogo: jogador, câmera, resistência, XP/músculos, HUD, NPCs */
+(function () {
+'use strict';
+const T = THREE, Rg = Rig, MUS = Rg.MUSCLES, MN = Rg.MNAME, H0 = Rg.H0;
+const $ = id => document.getElementById(id);
+const rnd = (a, b) => a + Math.random() * (b - a);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+const ease = t => .5 - .5 * Math.cos(Math.PI * clamp(t, 0, 1));
+const V = (x, y, z) => new T.Vector3(x, y, z);
+const angDiff = (a, b) => { let d = (b - a) % (Math.PI * 2); if (d > Math.PI) d -= Math.PI * 2; if (d < -Math.PI) d += Math.PI * 2; return d; };
+
+const SKINS = ['#f2c14e', '#f5cfa0', '#e0ac69', '#c68642', '#8d5524', '#6b3e26', '#9bd16b', '#7ab8f5'];
+const SHORTS = ['#2b6be0', '#d23b32', '#2fae55', '#f2c230', '#222222', '#8a3fb8', '#ff7a1a', '#ffffff'];
+const HAIRS = ['#3b2a1a', '#111111', '#d9b24a', '#a33b1f', '#6b6b6b', '#f2f2f2'];
+
+/* ---------- progresso salvo ---------- */
+const SAVE = 'academia_bloco_v3';
+const AU = DATA.AURAS, IT = DATA.ITEMS;
+let sv = {};
+try { sv = JSON.parse(localStorage.getItem(SAVE)) || {}; } catch (e) { }
+const EXTRA = ['tendoes', 'articulacoes'];
+const KEYS = [...MUS, ...EXTRA];
+const NAME = k => k === 'tendoes' ? 'Tendões' : k === 'articulacoes' ? 'Articulações' : MN[k];
+const G = {
+  name: sv.name || 'Bloquinho', skin: sv.skin || SKINS[0], shorts: sv.shorts || SHORTS[0], lv: {}, w: sv.w || {}, started: false,
+  map: sv.map || 'bairro', unlocked: sv.unlocked || 0, money: sv.money !== undefined ? sv.money : 200, aura: sv.aura || 0, stamMax: sv.stamMax || 100, inv: sv.inv || {}, buffs: sv.buffs || {}, rebirths: sv.rebirths || 0
+};
+KEYS.forEach(k => { const s = sv.lv && sv.lv[k]; G.lv[k] = { L: s ? s.L : 1, xp: s ? s.xp : 0 }; });
+function persist() {
+  try { localStorage.setItem(SAVE, JSON.stringify({ name: G.name, skin: G.skin, shorts: G.shorts, lv: G.lv, w: G.w, money: G.money, map: G.map, unlocked: G.unlocked, aura: G.aura, stamMax: G.stamMax, inv: G.inv, buffs: G.buffs, rebirths: G.rebirths })); } catch (e) { }
+}
+const maxL = () => 25;
+const need = L => Math.round(30 * Math.pow(1.13, L - 1));
+function mval(k) { const s = G.lv[k]; if (s.L >= maxL(k)) return 1; return clamp(((s.L - 1) + s.xp / need(s.L)) / (maxL(k) - 1), 0, 1); }
+const maxStam = () => G.stamMax;
+const auraMult = () => AU[G.aura].mult;
+function buff(f) {
+  let m = 1;
+  for (const id in G.buffs) if (G.buffs[id] > 0) { const it = IT.find(i => i.id === id); if (it && it.fx && it.fx[f]) m *= it.fx[f]; }
+  return m;
+}
+const tjFrac = () => (mval('tendoes') + mval('articulacoes')) / 2;
+const avgFrac = () => MUS.reduce((a, k) => a + mval(k), 0) / MUS.length;
+function gainXP(k, amt, raw) {
+  const s = G.lv[k]; if (s.L >= maxL(k)) return;
+  if (!raw) { amt *= auraMult() * buff('xp'); if (EXTRA.includes(k)) amt *= buff('tj'); }
+  s.xp += amt; let up = false;
+  while (s.xp >= need(s.L) && s.L < maxL(k)) { s.xp -= need(s.L); s.L++; up = true; }
+  if (s.L >= maxL(k)) s.xp = 0;
+  if (up) toast(NAME(k) + ' nível ' + s.L + '!');
+}
+function bodyMap() { const m = {}; MUS.forEach(k => m[k] = mval(k)); return m; }
+
+/* ---------- cena ---------- */
+const renderer = new T.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = T.PCFSoftShadowMap;
+$('game').appendChild(renderer.domElement);
+const scene = new T.Scene();
+scene.background = new T.Color(0x9ec3e6);
+const camera = new T.PerspectiveCamera(55, 1, .3, 600);
+scene.add(new T.HemisphereLight(0xffffff, 0xaab2bf, 1.25));
+const sun = new T.DirectionalLight(0xffffff, .5);
+sun.position.set(22, 46, 16); sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+const sc = sun.shadow.camera; sc.left = -46; sc.right = 46; sc.top = 34; sc.bottom = -34; sc.near = 5; sc.far = 120;
+sun.shadow.bias = -.0006;
+scene.add(sun); scene.add(sun.target);
+const fill = new T.DirectionalLight(0xdfe8ff, .25); fill.position.set(-20, 30, -10); scene.add(fill);
+
+let world = null, stations = [], ARENA = null, WB = null, curMap = MAPS[0];
+const dyn = [];          // objetos do mapa atual (rótulos, NPCs fixos, auras de vitrine)
+const pedAuras = [];
+
+function resize() {
+  const w = window.innerWidth, h = window.innerHeight;
+  renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix();
+}
+window.addEventListener('resize', resize); resize();
+
+/* ---------- rótulos ---------- */
+function makeLabel(text, color) {
+  const cv = document.createElement('canvas'); cv.width = 512; cv.height = 96;
+  const tex = new T.CanvasTexture(cv);
+  const sp = new T.Sprite(new T.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
+  sp.scale.set(3.4, .64, 1); sp.renderOrder = 10;
+  sp.userData.set = (t, col) => {
+    const g = cv.getContext('2d'); g.clearRect(0, 0, 512, 96);
+    g.fillStyle = 'rgba(0,0,0,.55)'; g.beginPath(); g.roundRect ? g.roundRect(8, 14, 496, 68, 24) : g.rect(8, 14, 496, 68); g.fill();
+    g.font = '800 46px Arial'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillStyle = col || '#fff'; g.fillText(t, 256, 50); tex.needsUpdate = true;
+  };
+  sp.userData.set(text, color);
+  scene.add(sp);
+  return sp;
+}
+
+/* ---------- jogador ---------- */
+const P = {
+  char: new Rg.Char({ skin: G.skin, shorts: G.shorts, hair: HAIRS[0], m: bodyMap() }),
+  pos: V(0, 0, 17), yaw: Math.PI, aura: null, vy: 0, y: 0, ground: true, walkT: 0, amp: 0,
+  state: 'free', st: null, rep: null, reps: 0, t: 0, snap: null, w: 0, cont: false, ct: 0,
+  stam: 100, flexK: 0, drink: 0, drinkCd: 0, tired: false, repPeak: false, setTime: 0
+};
+scene.add(P.char.root);
+P.stam = maxStam();
+let modal = false;
+function setAura(tier) {
+  if (P.aura) P.aura.dispose();
+  P.aura = null; if (!tier) return;
+  P.aura = new Aura(tier, .7, true); scene.add(P.aura.group);
+}
+setAura(G.aura);
+P.label = makeLabel(G.name, '#fff');
+
+/* ---------- entrada ---------- */
+const keys = {};
+let jumpReq = false, flexKey = false;
+window.addEventListener('keydown', e => {
+  if (e.target && e.target.tagName === 'INPUT') return;
+  if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(e.code)) e.preventDefault();
+  if (e.repeat) return;
+  keys[e.code] = true;
+  if (!G.started) return;
+  if (modal) { if (e.code === 'Escape') { closeShop(); closeMaps(); Tourney.close(); } return; }
+  if (P.state === 'tour') return;
+  if (e.code === 'Space' && P.state === 'free') jumpReq = true;
+  if (e.code === 'KeyE') interact();
+  if (e.code.indexOf('Digit') === 0 && invList[+e.code[5] - 1]) useItem(invList[+e.code[5] - 1].id);
+  if (e.code === 'Escape' && P.state === 'ex') stopEx();
+  if (e.code === 'Tab') bodyPanel.classList.toggle('hidden');
+  if (e.code === 'KeyF' && P.state === 'free') { cam.auto = { yaw: P.yaw, pitch: .25, dist: 9, t: 1.2 }; }
+  if (P.state === 'ex') {
+    if (['ArrowUp', 'ArrowRight', 'Equal', 'NumpadAdd', 'BracketRight'].includes(e.code)) adjW(1);
+    if (['ArrowDown', 'ArrowLeft', 'Minus', 'NumpadSubtract', 'BracketLeft'].includes(e.code)) adjW(-1);
+  }
+});
+window.addEventListener('keyup', e => { keys[e.code] = false; });
+window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
+
+const cam = { yaw: 0, pitch: .38, dist: 14, tgt: V(0, 3, 17), auto: null };
+let drag = null;
+const cv = renderer.domElement;
+cv.addEventListener('contextmenu', e => e.preventDefault());
+cv.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY }; cv.setPointerCapture(e.pointerId); });
+cv.addEventListener('pointermove', e => {
+  if (!drag) return;
+  cam.yaw -= (e.clientX - drag.x) * .006; cam.pitch = clamp(cam.pitch + (e.clientY - drag.y) * .005, .05, 1.3);
+  drag.x = e.clientX; drag.y = e.clientY; cam.auto = null;
+});
+cv.addEventListener('pointerup', () => { drag = null; });
+cv.addEventListener('wheel', e => { cam.dist = clamp(cam.dist + e.deltaY * .01, 5, 24); cam.auto = null; e.preventDefault(); }, { passive: false });
+
+/* ---------- HUD ---------- */
+const bodyPanel = $('body');
+const bodyRows = {};
+(function buildBody() {
+  let h = '<h3>CORPO <small>Tab</small></h3>';
+  KEYS.forEach(k => {
+    h += '<div class="mrow' + (EXTRA.includes(k) ? ' tj' : '') + '" id="mr_' + k + '"><div class="t"><span>' + NAME(k) + '</span><i></i></div><div class="mb"><div></div></div></div>';
+  });
+  bodyPanel.innerHTML = h;
+  KEYS.forEach(k => { const r = $('mr_' + k); bodyRows[k] = { row: r, lv: r.querySelector('i'), bar: r.querySelector('.mb div') }; });
+})();
+function refreshBody() {
+  KEYS.forEach(k => {
+    const s = G.lv[k], r = bodyRows[k];
+    r.lv.textContent = 'nív. ' + s.L + (s.L >= maxL(k) ? ' MAX' : '');
+    r.bar.style.width = (s.L >= maxL(k) ? 100 : s.xp / need(s.L) * 100) + '%';
+    const st = P.st;
+    r.row.classList.toggle('act', !!(st && ((st.shares && st.shares[k]) || (st.extra && st.extra[k] && st.wtype !== 'speed'))));
+  });
+  $('moneyV').textContent = '$ ' + G.money;
+  const A = AU[G.aura];
+  $('aurName').textContent = A.name; $('aurName').style.color = A.color; $('aurMul').textContent = '×' + A.mult + ' treino';
+  const md = media(); $('mediaV').textContent = md.toFixed(1);
+  for (let i = G.unlocked + 1; i < MAPS.length; i++) if (md >= MAPS[i].need) { G.unlocked = i; toast('🚌 Nova academia liberada: ' + MAPS[i].name + '!'); persist(); }
+}
+function toast(msg) {
+  const d = document.createElement('div'); d.textContent = msg; $('toast').appendChild(d);
+  setTimeout(() => d.remove(), 2700);
+  while ($('toast').children.length > 3) $('toast').firstChild.remove();
+}
+function popup(msg) {
+  const d = document.createElement('div'); d.textContent = msg; $('pops').appendChild(d);
+  setTimeout(() => d.remove(), 1700);
+  while ($('pops').children.length > 4) $('pops').firstChild.remove();
+}
+
+/* ---------- menu ---------- */
+(function menu() {
+  function sw(id, arr, cur, cb) {
+    const el = $(id); el.innerHTML = '';
+    arr.forEach(c => { const i = document.createElement('i'); i.style.background = c; if (c === cur) i.className = 'on'; i.onclick = () => { [...el.children].forEach(x => x.className = ''); i.className = 'on'; cb(c); }; el.appendChild(i); });
+  }
+  sw('swSkin', SKINS, G.skin, c => { G.skin = c; P.char.setColors(c); });
+  sw('swShorts', SHORTS, G.shorts, c => { G.shorts = c; P.char.setColors(null, c); });
+  $('nameIn').value = G.name;
+  $('go').onclick = () => {
+    G.name = ($('nameIn').value || 'Bloquinho').slice(0, 14); P.label.userData.set(G.name);
+    G.started = true; $('menu').classList.add('hidden'); $('hud').classList.remove('hidden');
+    cam.dist = 14; cam.yaw = P.yaw + Math.PI; cam.pitch = .38; persist(); refreshBody();
+  };
+  $('reset').onclick = () => { try { localStorage.removeItem(SAVE); } catch (e) { } location.reload(); };
+})();
+
+/* ---------- capacidade / XP ---------- */
+function capOf(st) {
+  let s = 0, sh = 0;
+  for (const k in st.shares) { s += st.shares[k] * (G.lv[k].L - 1); sh += st.shares[k]; }
+  const base = st.cap0 + st.capPer * (s / sh);
+  return base * (1 + .6 * tjFrac()) * buff('cap');   // tendões e articulações liberam mais carga
+}
+function speedCap() { return 7 + .03 * (G.stamMax - 100); }
+function ratioOf(st, w) {
+  if (st.wtype === 'none') return st.ratioFixed;
+  if (st.wtype === 'speed') return w / speedCap();
+  return Math.min(1.3, w / capOf(st));
+}
+const repCost = (st, ratio) => st.cost * (.55 + .9 * Math.min(ratio, 1.2)) * buff('cost') * (1 - .3 * mval('articulacoes'));
+
+/* ---------- colisão ---------- */
+function pushOut(p, r, rc) {
+  const cx = clamp(p.x, rc[0], rc[2]), cz = clamp(p.z, rc[1], rc[3]);
+  const dx = p.x - cx, dz = p.z - cz, d2 = dx * dx + dz * dz;
+  if (d2 < r * r) {
+    if (d2 > 1e-6) { const d = Math.sqrt(d2); p.x = cx + dx / d * r; p.z = cz + dz / d * r; }
+    else {
+      const l = p.x - rc[0], rr = rc[2] - p.x, t = p.z - rc[1], b = rc[3] - p.z, m = Math.min(l, rr, t, b);
+      if (m === l) p.x = rc[0] - r; else if (m === rr) p.x = rc[2] + r; else if (m === t) p.z = rc[1] - r; else p.z = rc[3] + r;
+    }
+  }
+}
+function collide(p, r, skip) {
+  p.x = clamp(p.x, WB.x0, WB.x1); p.z = clamp(p.z, WB.z0, WB.z1);
+  for (const rc of world.rects) pushOut(p, r, rc);
+  for (const st of stations) {
+    if (st === skip) continue;
+    for (const rc of st.rects) pushOut(p, r, rc);
+  }
+}
+
+/* ---------- poses livres ---------- */
+function poseFree(c, pos, yaw, y, t, amp, run, time) {
+  c.resetLimbs();
+  c.fk(t, amp, run, time);
+  const bob = amp > .05 ? Math.abs(Math.sin(t)) * (run ? .16 : .08) * amp : 0;
+  c.root.position.set(pos.x, H0 + y + bob, pos.z);
+  c.root.rotation.set(0, yaw, 0);
+  c.root.updateMatrixWorld(true);
+}
+function applyFlex(c, pos, yaw) {
+  const d = c.dim;
+  const wo = (x, z) => V(pos.x + x * Math.cos(yaw) + z * Math.sin(yaw), 0, pos.z - x * Math.sin(yaw) + z * Math.cos(yaw));
+  [0, 1].forEach(i => {
+    const s = i ? -1 : 1;
+    const p = wo(s * (d.legPx + .4), .05); c.reachLeg(i, p, V(Math.sin(yaw) * 0 + s * .3, .2, 1).applyAxisAngle(V(0, 1, 0), yaw));
+  });
+  c.torso.rotation.x = -.04;
+  [0, 1].forEach(i => {
+    const s = i ? -1 : 1;
+    c.reachArm(i, c.tpt(s * (d.px + .85), 2.35, .15), c.tdir(s * 1, -.5, -.3));
+  });
+}
+
+/* ---------- exercício ---------- */
+function interact() {
+  if (P.state === 'ex') { stopEx(); return; }
+  if (P.state !== 'free') return;
+  const sp = nearSpot();
+  if (!sp) return;
+  if (sp.type === 'bus') openMaps();
+  else if (sp.type === 'shop') openShop();
+  else if (sp.type === 'arena') Tourney.open();
+  else startEx(sp.st);
+}
+function nearStation() {
+  let best = null, bd = 3.6;
+  for (const st of stations) {
+    const d = Math.hypot(P.pos.x - st.useW.x, P.pos.z - st.useW.z);
+    if (d < bd) { bd = d; best = st; }
+  }
+  return best;
+}
+function nearSpot() {
+  const st = nearStation();
+  if (st) return { type: 'st', st };
+  const sh = world.shop.use, ar = world.arena.desk, bu = world.bus.use;
+  if (Math.hypot(P.pos.x - bu[0], P.pos.z - bu[1]) < 4.2) return { type: 'bus' };
+  if (Math.hypot(P.pos.x - sh[0], P.pos.z - sh[1]) < 4.2) return { type: 'shop' };
+  if (Math.hypot(P.pos.x - ar[0], P.pos.z - ar[1]) < 4.2) return { type: 'arena' };
+  return null;
+}
+function startEx(st) {
+  if (st.kind === 'water') {
+    if (P.drinkCd > 0) { toast('Aguarde um pouco para beber de novo'); return; }
+    P.drink = 2.2; P.drinkCd = 6; toast('Glub glub... 💧'); return;
+  }
+  if (st.occ && st.occ.remote) { toast('Ocupado por ' + st.occ.name); return; }
+  if (st.occ && st.occ !== P && st.occ.evict) st.occ.evict();
+  st.occ = P; P.st = st; P.state = 'enter'; P.t = 0;
+  const c = P.char;
+  c.root.updateMatrixWorld(true);
+  st.group.attach(c.root);
+  P.snap = c.snapshot();
+  P.w = G.w[st.id] !== undefined ? G.w[st.id] : st.wdef;
+  P.w = clamp(P.w, st.wmin, st.wmax);
+  st.setWeight(P.w);
+  P.rep = null; P.reps = 0; P.cont = !!st.continuous; P.ct = 0; P.setTime = 0;
+  camFor(st);
+  showTrain(true);
+}
+function camFor(st) {
+  const cd = V(st.camDir[0], 0, st.camDir[1]).normalize();
+  const wx = cd.x * Math.cos(st.yaw) + cd.z * Math.sin(st.yaw), wz = -cd.x * Math.sin(st.yaw) + cd.z * Math.cos(st.yaw);
+  cam.auto = { yaw: Math.atan2(wx, wz), pitch: .3, dist: st.camDist, t: 1.4 };
+}
+function stopEx() {
+  const st = P.st; if (!st) return;
+  const c = P.char;
+  c.root.updateMatrixWorld(true);
+  scene.attach(c.root);
+  P.snap = c.snapshot();
+  st.leave(c); st.occ = null;
+  P.pos.copy(st.useW); P.yaw = st.yaw; P.y = 0; P.vy = 0; P.ground = true;
+  P.state = 'exit'; P.t = 0; P.rep = null;
+  P.st = null; showTrain(false); refreshBody(); persist();
+  c.setFace('smile');
+}
+function adjW(dir) {
+  const st = P.st; if (!st || st.wtype === 'none') return;
+  P.w = clamp(Math.round((P.w + dir * st.wstep) / st.wstep) * st.wstep, st.wmin, st.wmax);
+  G.w[st.id] = P.w; st.setWeight(P.w); persist();
+}
+$('wMinus').onclick = () => adjW(-1);
+$('wPlus').onclick = () => adjW(1);
+
+function tryRep() {
+  const st = P.st;
+  const ratio = ratioOf(st, P.w);
+  if (st.wtype !== 'none' && st.wtype !== 'speed' && P.w > capOf(st) + .01) { if (!P.warnT || P.warnT <= 0) { toast('Peso pesado demais para você!'); P.warnT = 1.5; } return; }
+  const cost = repCost(st, ratio);
+  if (P.stam < cost) { if (!P.warnT || P.warnT <= 0) { toast('Sem fôlego! Descanse um pouco'); P.warnT = 1.5; } return; }
+  const fat = 1 + (1 - P.stam / maxStam()) * .7;
+  P.stam -= cost;
+  P.rep = { p: 0, dur: (1.25 + 1.1 * Math.min(ratio, 1.2)) * fat, ratio };
+  P.char.setFace('effort');
+}
+function finishRep() {
+  const st = P.st, r = P.rep;
+  P.rep = null; P.reps++;
+  const amt = st.xp * (.35 + 1.1 * Math.min(r.ratio, 1.1));
+  const parts = [];
+  const mm = auraMult() * buff('xp');
+  for (const k in st.shares) { const a = amt * st.shares[k]; gainXP(k, a); parts.push(MN[k] + ' +' + (a * mm).toFixed(1)); }
+  if (st.extra) for (const k of EXTRA) gainXP(k, st.xp * st.extra[k] * (.3 + .9 * Math.min(r.ratio, 1.1)));
+  P.char.pumpUp(Object.keys(st.shares), .035);
+  P.char.setMuscles(bodyMap());
+  popup(parts.slice(0, 2).join('  '));
+  refreshBody();
+  if (P.reps % 4 === 0) persist();
+}
+
+/* ---------- câmera ---------- */
+function interiorAt(x, z) { return world.interiors.find(r => !r.open && x > r.x0 && x < r.x1 && z > r.z0 && z < r.z1); }
+function updateCamera(dt) {
+  const c = P.char;
+  let tx, ty, tz;
+  if (!G.started) {
+    cam.yaw = P.yaw + Math.sin(performance.now() / 3000) * .5 - .35; cam.pitch = .12; cam.dist = 11;
+    tx = P.pos.x; tz = P.pos.z; ty = 3.4;
+  } else if (cam.focus) {
+    tx = cam.focus.x; ty = cam.focus.y; tz = cam.focus.z;
+  } else {
+    const rp = c.root.getWorldPosition(new T.Vector3());
+    tx = rp.x; tz = rp.z; ty = P.state === 'free' || P.state === 'exit' ? rp.y + 1.0 : rp.y + .9;
+  }
+  const k = 1 - Math.exp(-10 * dt);
+  cam.tgt.x = lerp(cam.tgt.x, tx, k); cam.tgt.y = lerp(cam.tgt.y, ty, k); cam.tgt.z = lerp(cam.tgt.z, tz, k);
+  if (cam.auto) {
+    const a = cam.auto, kk = 1 - Math.exp(-5 * dt);
+    cam.yaw += angDiff(cam.yaw, a.yaw) * kk; cam.pitch = lerp(cam.pitch, a.pitch, kk); cam.dist = lerp(cam.dist, a.dist, kk);
+    a.t -= dt; if (a.t <= 0) cam.auto = null;
+  }
+  const cp = Math.cos(cam.pitch);
+  let x = cam.tgt.x + Math.sin(cam.yaw) * cp * cam.dist, y = cam.tgt.y + Math.sin(cam.pitch) * cam.dist, z = cam.tgt.z + Math.cos(cam.yaw) * cp * cam.dist;
+  const inn = interiorAt(cam.tgt.x, cam.tgt.z);
+  if (inn) {
+    x = clamp(x, inn.x0 + .8, inn.x1 - .8); z = clamp(z, inn.z0 + .8, inn.z1 - .8);
+    const dh = Math.hypot(x - cam.tgt.x, z - cam.tgt.z), want = Math.cos(cam.pitch) * cam.dist;
+    if (dh < want) y = Math.max(y, cam.tgt.y + Math.sqrt(Math.max(0, cam.dist * cam.dist - dh * dh)) * .8);
+    y = Math.min(y, inn.ymax - .6);
+  } else {
+    for (const r of world.interiors) {
+      if (r.open) continue;
+      if (x > r.x0 - .5 && x < r.x1 + .5 && z > r.z0 - .5 && z < r.z1 + .5 && y < r.ymax + 1) {
+        const d = [x - r.x0, r.x1 - x, z - r.z0, r.z1 - z], m = Math.min(...d), i = d.indexOf(m);
+        if (i === 0) x = r.x0 - .6; else if (i === 1) x = r.x1 + .6; else if (i === 2) z = r.z0 - .6; else z = r.z1 + .6;
+      }
+    }
+    x = clamp(x, WB.x0 - 20, WB.x1 + 20); z = clamp(z, WB.z0 - 20, WB.z1 + 20);
+  }
+  y = clamp(y, .6, 60);
+  camera.position.set(x, y, z);
+  camera.lookAt(cam.tgt);
+}
+
+/* ---------- atualização do jogador ---------- */
+function updatePlayer(dt, time) {
+  const c = P.char;
+  P.warnT = Math.max(0, (P.warnT || 0) - dt);
+  P.drinkCd = Math.max(0, P.drinkCd - dt);
+  const mst = maxStam();
+  let regen = 0;
+  const regenMul = Math.pow(mst / 100, .6) * buff('regen');
+  const kk = modal ? {} : keys;
+  if (P.state === 'tour') { P.stam = clamp(P.stam + 3 * regenMul * dt, 0, mst); return; }
+
+  if (!G.started) {
+    poseFree(c, P.pos, P.yaw, 0, 0, 0, false, time);
+    return;
+  }
+
+  if (P.state === 'free' || P.state === 'exit') {
+    let dx = 0, dz = 0;
+    if (P.state === 'free') {
+      const f = (kk.KeyW || kk.ArrowUp ? 1 : 0) - (kk.KeyS || kk.ArrowDown ? 1 : 0);
+      const r = (kk.KeyD || kk.ArrowRight ? 1 : 0) - (kk.KeyA || kk.ArrowLeft ? 1 : 0);
+      const fx = -Math.sin(cam.yaw), fz = -Math.cos(cam.yaw), rx = Math.cos(cam.yaw), rz = -Math.sin(cam.yaw);
+      dx = fx * f + rx * r; dz = fz * f + rz * r;
+    }
+    const moving = dx * dx + dz * dz > .01;
+    const flexing = kk.KeyF && !moving && P.state === 'free';
+    P.flexK = clamp(P.flexK + (flexing ? 1 : -1) * dt * 3.2, 0, 1);
+    let run = false;
+    if (moving) {
+      const l = Math.hypot(dx, dz); dx /= l; dz /= l;
+      run = (kk.ShiftLeft || kk.ShiftRight) && P.stam > 6;
+      const sp = run ? 19 : 12;
+      P.pos.x += dx * sp * dt; P.pos.z += dz * sp * dt;
+      collide(P.pos, 1.0);
+      const ty = Math.atan2(dx, dz);
+      P.yaw += angDiff(P.yaw, ty) * (1 - Math.exp(-14 * dt));
+      P.walkT += dt * (run ? 14 : 10.5);
+      P.amp = lerp(P.amp, 1, 1 - Math.exp(-12 * dt));
+      if (run) P.stam -= 4 * dt;
+      regen = run ? 0 : 2.2;
+    } else {
+      P.amp = lerp(P.amp, 0, 1 - Math.exp(-12 * dt));
+      regen = P.flexK > .1 ? 4.5 : 6;
+    }
+    if (P.state === 'free') {
+      if (jumpReq && P.ground) { P.vy = 22; P.ground = false; }
+      jumpReq = false;
+    }
+    if (!P.ground) { P.vy -= 70 * dt; P.y += P.vy * dt; if (P.y <= 0) { P.y = 0; P.vy = 0; P.ground = true; } }
+    poseFree(c, P.pos, P.yaw, P.y, P.walkT, P.amp, run, time);
+    if (P.flexK > 0 && P.state === 'free') {
+      const sn = c.snapshot();
+      applyFlex(c, P.pos, P.yaw);
+      c.blendFrom(sn, ease(P.flexK));
+      c.setFace('effort');
+    } else if (P.state === 'free') c.setFace(P.stam < mst * .18 ? 'tired' : 'smile');
+    if (P.state === 'exit') {
+      P.t += dt;
+      c.blendFrom(P.snap, 1 - ease(P.t / .5));
+      if (P.t >= .5) P.state = 'free';
+    }
+    if (P.drink > 0) { P.drink -= dt; P.stam += mst * .2 * dt; }
+  } else if (P.state === 'enter') {
+    P.t += dt;
+    const st = P.st;
+    st.pose(c, 0, dt);
+    c.blendFrom(P.snap, ease(P.t / .55));
+    if (P.t >= .55) P.state = 'ex';
+  } else if (P.state === 'ex') {
+    const st = P.st;
+    P.setTime += dt;
+    if (P.cont) {
+      const spd = P.w, ratio = ratioOf(st, spd);
+      P.ct += dt;
+      P.stam -= (.9 + 3.4 * Math.pow(ratio, 1.5)) * dt * buff('cost');
+      const before = Math.floor(G.stamMax / 10);
+      G.stamMax = Math.min(1000, G.stamMax + (.15 + .55 * Math.min(ratio, 1.2)) * auraMult() * buff('xp') * dt);
+      if (Math.floor(G.stamMax / 10) > before) { toast('Resistência máxima: ' + Math.floor(G.stamMax)); P.stam += 4; }
+      for (const k in st.shares) gainXP(k, ratio * st.shares[k] * .8 * dt);
+      for (const k of EXTRA) gainXP(k, ratio * st.extra[k] * .8 * dt);
+      st.pose(c, P.ct, dt); P.eNow = P.ct;
+      c.setFace(ratio > .85 ? 'effort' : 'smile');
+      P.char.setMuscles(bodyMap());
+      if (P.stam <= 0) { P.stam = 0; toast('Sem fôlego! Esteira parada'); stopEx(); return; }
+      if (Math.floor(P.ct) % 3 === 0 && !P._rb) { P._rb = true; refreshBody(); } else if (Math.floor(P.ct) % 3 !== 0) P._rb = false;
+    } else {
+      if (kk.Space && !P.rep) tryRep();
+      let e = 0;
+      if (P.rep) {
+        P.rep.p += dt / P.rep.dur;
+        e = .5 - .5 * Math.cos(Math.PI * 2 * Math.min(1, P.rep.p));
+        if (P.rep.p >= 1) { finishRep(); e = 0; if (kk.Space) tryRep(); }
+      } else {
+        regen = 5.5;
+        c.setFace(P.stam < mst * .18 ? 'tired' : 'smile');
+      }
+      if (!P.rep && P.stam < mst * .18) e = 0;
+      st.pose(c, e, dt); P.eNow = e;
+    }
+  }
+  if (P.state === 'free' || P.state === 'exit' || (P.state === 'ex' && !P.cont)) P.stam += regen * regenMul * dt;
+  P.stam = clamp(P.stam, 0, mst);
+}
+
+/* ---------- NPCs ---------- */
+const NPC_NAMES = ['Bloco_Maromba', 'LuizGym99', 'Noob_do_Treino', 'Sarah_Fit', 'Tiozao_Halter', 'MegaBulk_X', 'Pri_Muscle'];
+const npcs = [];
+function makeNpc(i) {
+  const m = {}; const lvl = rnd(.05, .95);
+  MUS.forEach(k => { m[k] = clamp(lvl + rnd(-.25, .25), 0, 1); });
+  if (i === 2) MUS.forEach(k => m[k] = 0);
+  if (i === 5) MUS.forEach(k => m[k] = clamp(.8 + rnd(-.1, .2), 0, 1));
+  const c = new Rg.Char({ skin: SKINS[(Math.random() * SKINS.length) | 0], shorts: SHORTS[(Math.random() * SHORTS.length) | 0], hair: HAIRS[(Math.random() * HAIRS.length) | 0], m });
+  scene.add(c.root);
+  const n = { c, name: NPC_NAMES[i % NPC_NAMES.length], pos: V(rnd(-10, 10), 0, rnd(10, 20)), yaw: rnd(0, 6), state: 'idle', timer: rnd(.5, 3), walkT: rnd(0, 6), st: null, path: [], label: makeLabel(NPC_NAMES[i % NPC_NAMES.length], '#cfe6ff'), speakT: 0 };
+  n.evict = () => { npcLeave(n, true); n.label.userData.set('Pode usar!', '#9dff9d'); n.speakT = 2.5; };
+    n.aura = null; const tr = Math.floor(rnd(0, 4.2)); if (tr > 0) { n.aura = new Aura(tr, .7); scene.add(n.aura.group); }
+  npcs.push(n);
+}
+function npcPickStation(n) {
+  const free = stations.filter(s => s.kind !== 'water' && !s.occ);
+  if (!free.length) return null;
+  return free[(Math.random() * free.length) | 0];
+}
+function npcLeave(n, instant) {
+  const st = n.st; if (!st) return;
+  const c = n.c;
+  c.root.updateMatrixWorld(true);
+  scene.attach(c.root);
+  n.snap = c.snapshot();
+  st.leave(c); st.occ = null;
+  n.pos.copy(st.useW); n.yaw = st.yaw; n.st = null;
+  n.state = instant ? 'idle' : 'exit'; n.t = 0; n.timer = rnd(2, 6);
+  c.setFace('smile');
+  if (instant) { poseFree(c, n.pos, n.yaw, 0, 0, 0, false, 0); }
+}
+function npcWalk(n, dt, speed) {
+  const tgt = n.path[0];
+  const dx = tgt.x - n.pos.x, dz = tgt.z - n.pos.z, d = Math.hypot(dx, dz);
+  if (d < .4) { n.path.shift(); return n.path.length === 0; }
+  n.pos.x += dx / d * speed * dt; n.pos.z += dz / d * speed * dt;
+  n.yaw += angDiff(n.yaw, Math.atan2(dx, dz)) * (1 - Math.exp(-10 * dt));
+  n.walkT += dt * 9;
+  poseFree(n.c, n.pos, n.yaw, 0, n.walkT, 1, false, 0);
+  return false;
+}
+function updateNpc(n, dt, time) {
+  const c = n.c;
+  n.speakT -= dt; if (n.speakT < 0 && n.label.userData.txt !== n.name) { n.label.userData.set(n.name, '#cfe6ff'); n.label.userData.txt = n.name; }
+  if (n.state === 'idle') {
+    poseFree(c, n.pos, n.yaw, 0, 0, 0, false, time + n.walkT);
+    n.timer -= dt;
+    if (n.timer <= 0) {
+      const st = npcPickStation(n);
+      if (!st) { n.timer = 3; return; }
+      st.occ = n; n.st = st; n.state = 'goto';
+      const hub = V(rnd(-8, 8), 0, rnd(0, 12));
+      n.path = [hub, st.useW.clone()];
+      n.w = null;
+    }
+  } else if (n.state === 'goto') {
+    if (npcWalk(n, dt, 9)) {
+      const st = n.st;
+      c.root.updateMatrixWorld(true);
+      st.group.attach(c.root); n.snap = c.snapshot();
+      if (st.wtype !== 'none' && st.wtype !== 'plate' || st.wtype === 'plate') {
+        const hi = Math.min(st.wmax, st.cap0 + st.capPer * rnd(1, 14));
+        n.w = st.wtype === 'none' ? 0 : clamp(Math.round(rnd(st.wmin, Math.max(st.wmin, hi * .7)) / st.wstep) * st.wstep, st.wmin, st.wmax);
+        st.setWeight(n.w);
+      }
+      n.state = 'enter'; n.t = 0; n.reps = 0; n.life = rnd(20, 40); n.restT = 0; n.rp = 0;
+    }
+  } else if (n.state === 'enter') {
+    n.t += dt; n.st.pose(c, 0, dt); c.blendFrom(n.snap, ease(n.t / .55));
+    if (n.t >= .55) n.state = 'train';
+  } else if (n.state === 'train') {
+    const st = n.st; n.life -= dt;
+    if (st.continuous) { n.rp += dt; st.pose(c, n.rp, dt); c.setFace('smile'); }
+    else {
+      if (n.restT > 0) { n.restT -= dt; st.pose(c, 0, dt); c.setFace('tired'); }
+      else {
+        n.rp += dt / 2.3;
+        const e = .5 - .5 * Math.cos(Math.PI * 2 * Math.min(1, n.rp));
+        st.pose(c, e, dt); c.setFace('effort');
+        if (n.rp >= 1) { n.rp = 0; n.reps++; if (n.reps % 8 === 0) n.restT = rnd(3, 6); }
+      }
+    }
+    if (n.life <= 0) npcLeave(n, false);
+  } else if (n.state === 'exit') {
+    n.t += dt;
+    poseFree(c, n.pos, n.yaw, 0, 0, 0, false, 0);
+    c.blendFrom(n.snap, 1 - ease(n.t / .5));
+    if (n.t >= .5) { n.state = 'idle'; }
+  }
+}
+for (let i = 0; i < 5; i++) makeNpc(i);
+npcs.forEach((n, i) => { poseFree(n.c, n.pos, n.yaw, 0, 0, 0, false, 0); });
+
+
+/* ---------- painel de anatomia (qual músculo está sendo treinado) ---------- */
+const ANAT = (function () {
+  const el = (cx, cy, rx, ry, k, rot) => '<ellipse class="mz" data-m="' + k + '" cx="' + cx + '" cy="' + cy + '" rx="' + rx + '" ry="' + ry + '"' + (rot ? ' transform="rotate(' + rot + ' ' + cx + ' ' + cy + ')"' : '') + '/>';
+  const ci = (cx, cy, r, k) => '<circle class="mz" data-m="' + k + '" cx="' + cx + '" cy="' + cy + '" r="' + r + '"/>';
+  const jt = (cx, cy, k) => '<circle class="jt ' + (k === 'tendoes' ? 't' : 'a') + '" data-m="' + k + '" cx="' + cx + '" cy="' + cy + '" r="6"/>';
+  const body = (x) => '<g transform="translate(' + x + ' 0)"><circle cx="0" cy="38" r="24" fill="#2a303c"/><rect x="-10" y="58" width="20" height="14" fill="#2a303c"/>' +
+    '<path d="M-48 76 L48 76 L26 205 L40 232 L-40 232 L-26 205 Z" fill="#2a303c"/>' +
+    '<rect x="-40" y="228" width="34" height="170" rx="14" fill="#2a303c"/><rect x="6" y="228" width="34" height="170" rx="14" fill="#2a303c"/>' +
+    '<rect x="-72" y="84" width="22" height="130" rx="10" fill="#2a303c" transform="rotate(8 -61 84)"/><rect x="50" y="84" width="22" height="130" rx="10" fill="#2a303c" transform="rotate(-8 61 84)"/></g>';
+  const front = '<g transform="translate(110 0)">' +
+    ci(-48, 84, 17, 'ombros') + ci(48, 84, 17, 'ombros') +
+    '<rect class="mz" data-m="peito" x="-34" y="84" width="32" height="38" rx="12"/><rect class="mz" data-m="peito" x="2" y="84" width="32" height="38" rx="12"/>' +
+    '<rect class="mz" data-m="abdomen" x="-22" y="126" width="44" height="72" rx="10"/>' +
+    el(-64, 122, 11, 26, 'biceps', 8) + el(64, 122, 11, 26, 'biceps', -8) +
+    el(-76, 176, 10, 28, 'antebraco', 8) + el(76, 176, 10, 28, 'antebraco', -8) +
+    el(-20, 272, 18, 46, 'quadriceps') + el(20, 272, 18, 46, 'quadriceps') +
+    el(-23, 354, 12, 34, 'panturrilha') + el(23, 354, 12, 34, 'panturrilha') +
+    jt(-70, 150, 'articulacoes') + jt(70, 150, 'articulacoes') + jt(-46, 84, 'articulacoes') + jt(46, 84, 'articulacoes') +
+    jt(-84, 208, 'tendoes') + jt(84, 208, 'tendoes') + jt(-20, 228, 'articulacoes') + jt(20, 228, 'articulacoes') +
+    jt(-22, 320, 'articulacoes') + jt(22, 320, 'articulacoes') + jt(-23, 392, 'tendoes') + jt(23, 392, 'tendoes') + '</g>';
+  const back = '<g transform="translate(330 0)">' +
+    ci(-48, 84, 17, 'ombros') + ci(48, 84, 17, 'ombros') +
+    '<path class="mz" data-m="costas" d="M-38 82 L38 82 L24 176 L-24 176 Z"/>' +
+    el(-64, 122, 11, 26, 'triceps', 8) + el(64, 122, 11, 26, 'triceps', -8) +
+    el(-76, 176, 10, 28, 'antebraco', 8) + el(76, 176, 10, 28, 'antebraco', -8) +
+    el(-17, 214, 19, 20, 'posterior') + el(17, 214, 19, 20, 'posterior') + el(-20, 276, 16, 38, 'posterior') + el(20, 276, 16, 38, 'posterior') +
+    el(-23, 354, 12, 34, 'panturrilha') + el(23, 354, 12, 34, 'panturrilha') +
+    jt(-70, 150, 'articulacoes') + jt(70, 150, 'articulacoes') + jt(-84, 208, 'tendoes') + jt(84, 208, 'tendoes') +
+    jt(-22, 320, 'articulacoes') + jt(22, 320, 'articulacoes') + jt(-23, 392, 'tendoes') + jt(23, 392, 'tendoes') + '</g>';
+  return '<svg viewBox="0 0 440 410" width="100%">' + body(110) + body(330) + front + back +
+    '<text x="110" y="408" font-size="15" fill="#9aa4b2" text-anchor="middle" font-weight="700">FRENTE</text><text x="330" y="408" font-size="15" fill="#9aa4b2" text-anchor="middle" font-weight="700">COSTAS</text></svg>';
+})();
+let anatKey = '';
+function showAnat(on) {
+  const a = $('anat'); a.classList.toggle('hidden', !on); bodyPanel.style.display = on ? 'none' : '';
+  if (!on) return;
+  a.innerHTML = '<div id="anTitle"></div><div id="anFig">' + ANAT + '</div><div id="anRows"></div>';
+  anatKey = '';
+}
+function updateAnat() {
+  const st = P.st; if (!st) return;
+  const act = {};
+  for (const k in st.shares) act[k] = st.shares[k];
+  const tj = st.extra && st.wtype !== 'speed';
+  if (tj) EXTRA.forEach(k => act[k] = st.extra[k] * 1.4);
+  if (st.endurance) EXTRA.forEach(k => act[k] = .6);
+  const mx = Math.max(...Object.values(act), .001);
+  $('anFig').querySelectorAll('[data-m]').forEach(e => {
+    const v = act[e.dataset.m];
+    e.classList.toggle('on', !!v); e.classList.toggle('beat', !!v && !!P.rep);
+    e.style.opacity = v ? (.55 + .45 * Math.min(1, v / mx)) : '';
+  });
+  const keys = Object.keys(act).filter(k => !EXTRA.includes(k)).sort((a, b) => act[b] - act[a]).concat(EXTRA.filter(k => act[k]));
+  const key = keys.join() + '|' + st.id + '|' + keys.map(k => G.lv[k].L + ':' + Math.floor(G.lv[k].xp)).join();
+  if (key === anatKey) return; anatKey = key;
+  const main = keys.filter(k => !EXTRA.includes(k));
+  $('anTitle').innerHTML = '<small>TREINANDO</small>' + (main.length ? main.map(k => NAME(k).toUpperCase()).join(' · ') : 'RESISTÊNCIA');
+  $('anRows').innerHTML = keys.map(k => {
+    const s = G.lv[k], pct = s.L >= maxL(k) ? 100 : s.xp / need(s.L) * 100, isx = EXTRA.includes(k);
+    return '<div class="ar' + (isx ? ' x' : '') + '"><div class="t"><b>' + NAME(k) + '</b><span>' + (isx ? '' : Math.round(act[k] * 100) + '% · ') + 'nív. ' + s.L + '</span></div><div class="mb"><div style="width:' + pct + '%"></div></div></div>';
+  }).join('');
+}
+
+/* ---------- itens, loja, mapas ---------- */
+function track(o) { dyn.push(o); return o; }
+function makeFixed(name, x, z, yaw, col) {
+  const m = {}; MUS.forEach(k => m[k] = .5);
+  const c = new Rg.Char({ skin: SKINS[2], shorts: col, hair: HAIRS[1], m });
+  scene.add(c.root); track(c.root);
+  poseFree(c, V(x, 0, z), yaw, 0, 0, 0, false, 0);
+  const lb = track(makeLabel(name, '#ffe46b'));
+  const h = c.headWorld(); lb.position.set(h.x, h.y + .2, h.z);
+}
+function disposeTree(o) { o.traverse(m => { if (m.geometry) m.geometry.dispose(); }); }
+const shopItems = () => curMap.shop.map(id => IT.find(i => i.id === id));
+const media = () => KEYS.reduce((a, k) => a + G.lv[k].L, 0) / KEYS.length;
+
+function loadMap(id, travel) {
+  const idx = Math.max(0, MAPS.findIndex(m => m.id === id)), m = MAPS[idx];
+  if (world) {
+    if (P.state === 'ex') stopEx();
+    Tourney.reset(); P.state = 'free'; $('tourBar').classList.add('hidden'); cam.focus = null;
+    npcs.forEach(n => { if (n.st) { scene.add(n.c.root); n.st.occ = null; n.st = null; } n.state = 'idle'; n.timer = rnd(1, 4); n.pos.set(rnd(-10, 10), 0, rnd(10, 20)); poseFree(n.c, n.pos, n.yaw, 0, 0, 0, false, 0); });
+    Net.clearOcc();
+    scene.remove(world.root); disposeTree(world.root);
+    scene.remove(stations.root); disposeTree(stations.root);
+    dyn.forEach(o => { scene.remove(o); }); dyn.length = 0;
+    pedAuras.forEach(a => a.dispose()); pedAuras.length = 0;
+  }
+  curMap = m; G.map = m.id;
+  world = World.build(scene, m.world);
+  stations = Gym.buildGym(scene, World, { pal: m.pal, room: m.room, eq: m.eq, equip: m.equip });
+  ARENA = world.arena; WB = world.bounds;
+  Tourney.setArena(ARENA);
+  makeFixed('Vendedor', world.shop.cashier[0], world.shop.cashier[1], Math.PI, '#e08a00');
+  makeFixed('Juiz do Torneio', ARENA.desk[0], ARENA.desk[1] + 3.9, Math.PI, '#d23b32');
+  world.shop.peds.forEach(p => {
+    const a = new Aura(p.tier, .42); a.group.position.set(p.x, 1.1, p.z); scene.add(a.group); pedAuras.push(a);
+    const A = AU[p.tier];
+    const lb = track(makeLabel(A.name + '  $' + A.cost, A.color)); lb.position.set(p.x, 4.9, p.z); lb.scale.set(4.2, .8, 1);
+  });
+  if (travel) { P.pos.set(world.bus.use[0] + 3, 0, world.bus.use[1] - 1); P.yaw = Math.PI; }
+  else if (!G.started) { P.pos.set(0, 0, 17); P.yaw = Math.PI; }
+  poseFree(P.char, P.pos, P.yaw, 0, 0, 0, false, 0);
+  cam.tgt.set(P.pos.x, 3, P.pos.z);
+  if (shopOpen()) renderShop();
+  persist();
+}
+const shopOpen = () => !$('shop').classList.contains('hidden');
+
+function openMaps() { modal = true; $('maps').classList.remove('hidden'); renderMaps(); }
+function closeMaps() { if ($('maps').classList.contains('hidden')) return; $('maps').classList.add('hidden'); modal = false; }
+$('mapsX').onclick = closeMaps;
+function renderMaps() {
+  const md = media();
+  $('mapsBody').innerHTML = '<div style="margin-bottom:10px;font-size:15px">Sua média de nível: <b style="color:#ffe46b;font-size:20px">' + md.toFixed(1) + '</b> <small style="opacity:.7">(média de músculos, tendões e articulações)</small></div><div class="grid">' +
+    MAPS.map((m, i) => {
+      const open = i <= G.unlocked || md >= m.need, cur = m.id === curMap.id;
+      return '<div class="card' + (cur ? ' cur' : '') + '" style="' + (open ? '' : 'opacity:.6') + '"><h4>' + m.icon + ' ' + m.name + '</h4><p>' + m.sub + '<br><small>Campeonato: ' + m.arena.name + ' · Loja: ' + (m.world.shopSign ? m.world.shopSign[0] : 'LOJA DO BLOCO') + '<br>Equipamentos: XP ×' + m.eq.xp + ', carga ×' + m.eq.cap + '</small></p><div class="pr"><span style="font-size:13px">' + (open ? 'liberada' : '🔒 média ' + m.need) + '</span><button data-m="' + m.id + '"' + (!open || cur ? ' disabled' : '') + '>' + (cur ? 'Você está aqui' : 'Viajar') + '</button></div></div>';
+    }).join('') + '</div>';
+  $('mapsBody').querySelectorAll('[data-m]').forEach(b => b.onclick = () => { closeMaps(); loadMap(b.dataset.m, true); toast('🚌 Chegou em ' + curMap.name); });
+}
+
+/* inventário dinâmico: só mostra o que você tem (teclas 1-9) */
+let invList = [], invKey = '';
+function refreshInv() {
+  const owned = IT.filter(it => (G.inv[it.id] || 0) > 0).slice(0, 9);
+  const key = owned.map(i => i.id + ':' + G.inv[i.id]).join(',');
+  if (key !== invKey) {
+    invKey = key; invList = owned;
+    const inv = $('inv'); inv.innerHTML = '';
+    owned.forEach((it, i) => {
+      const d = document.createElement('div'); d.className = 'slot'; d.title = it.name + ' — ' + it.desc;
+      d.innerHTML = '<i>' + (i + 1) + '</i>' + it.icon + '<b>' + G.inv[it.id] + '</b>';
+      d.onclick = () => useItem(it.id); inv.appendChild(d);
+    });
+  }
+  const bh = Object.keys(G.buffs).filter(id => G.buffs[id] > 0).map(id => { const it = IT.find(i => i.id === id); return '<div>' + it.icon + ' ' + it.name + ' ' + Math.ceil(G.buffs[id]) + 's</div>'; }).join('');
+  if ($('buffs').innerHTML !== bh) $('buffs').innerHTML = bh;
+}
+function useItem(id) {
+  const it = IT.find(i => i.id === id);
+  if (!it || !(G.inv[id] > 0)) { toast('Você não tem ' + (it ? it.name : 'esse item')); return; }
+  if (it.instant) {
+    if (it.instant.stamFull) P.stam = maxStam();
+    if (it.instant.stam) P.stam = Math.min(maxStam(), P.stam + it.instant.stam);
+    if (it.instant.stamMax) { G.stamMax = Math.min(1000, G.stamMax + it.instant.stamMax); P.stam += it.instant.stamMax; }
+  }
+  if (it.dur) G.buffs[id] = it.dur;
+  G.inv[id]--; toast(it.icon + ' ' + it.name + ' usado!'); refreshInv(); persist();
+}
+function addMoney(n) { G.money += n; refreshBody(); persist(); }
+
+let shopTab = 'c', confirmId = null;
+function openShop() { $('shTitle').textContent = '🛒 ' + (curMap.world.shopSign ? curMap.world.shopSign[0] : 'LOJA DO BLOCO'); modal = true; shopTab = 'c'; confirmId = null; $('shop').classList.remove('hidden'); renderShop(); }
+function closeShop() { if ($('shop').classList.contains('hidden')) return; $('shop').classList.add('hidden'); modal = false; confirmId = null; }
+$('shX').onclick = closeShop;
+$('tabC').onclick = () => { shopTab = 'c'; confirmId = null; renderShop(); };
+$('tabA').onclick = () => { shopTab = 'a'; confirmId = null; renderShop(); };
+function renderShop() {
+  $('shMoney').textContent = '$ ' + G.money;
+  $('tabC').className = shopTab === 'c' ? 'on' : ''; $('tabA').className = shopTab === 'a' ? 'on' : '';
+  let h = '';
+  if (shopTab === 'c') {
+    h = '<div class="grid">' + shopItems().map((it, i) => '<div class="card"><h4>' + it.icon + ' ' + it.name + '</h4><p>' + it.desc + '</p><div class="pr"><span>$ ' + it.price + '</span><button data-b="' + it.id + '"' + (G.money < it.price ? ' disabled' : '') + '>Comprar</button></div><div style="font-size:11px;opacity:.7;margin-top:4px">Você tem: ' + (G.inv[it.id] || 0) + '</div></div>').join('') + '</div>';
+  } else {
+    h = '<div class="warn">⚠ Comprar uma aura <b>zera TODO o seu progresso</b> (músculos, tendões, articulações, resistência máxima e pesos). Você mantém o dinheiro. Quanto mais lendária a aura, mais rápido você treina de novo.</div><div class="grid">' +
+      AU.slice(1).map(A => {
+        const cur = G.aura === A.id, low = A.id < G.aura;
+        const label = cur ? 'Equipada' : low ? 'Superada' : confirmId === A.id ? 'Confirmar!' : 'Comprar';
+        return '<div class="card' + (cur ? ' cur' : '') + '"><div class="rar" style="color:' + A.color + '">' + A.rar.toUpperCase() + '</div><h4 style="color:' + A.color + '">' + A.name + '</h4><p>Treino <b>×' + A.mult + '</b> mais rápido (XP e resistência máxima).</p><div class="pr"><span>$ ' + A.cost + '</span><button data-a="' + A.id + '"' + (cur || low || G.money < A.cost ? ' disabled' : '') + (confirmId === A.id ? ' style="background:#d23b32"' : '') + '>' + label + '</button></div></div>';
+      }).join('') + '</div>';
+  }
+  $('shBody').innerHTML = h;
+  $('shBody').querySelectorAll('[data-b]').forEach(b => b.onclick = () => {
+    const it = IT.find(i => i.id === b.dataset.b); if (G.money < it.price) return;
+    G.money -= it.price; G.inv[it.id] = (G.inv[it.id] || 0) + 1; refreshInv(); refreshBody(); persist(); renderShop();
+  });
+  $('shBody').querySelectorAll('[data-a]').forEach(b => b.onclick = () => {
+    const id = +b.dataset.a;
+    if (confirmId !== id) { confirmId = id; renderShop(); return; }
+    buyAura(id); renderShop();
+  });
+}
+function buyAura(id) {
+  const A = AU[id]; if (G.money < A.cost || id <= G.aura) return;
+  G.money -= A.cost; G.aura = id; G.rebirths++;
+  KEYS.forEach(k => { G.lv[k].L = 1; G.lv[k].xp = 0; });
+  G.stamMax = 100; G.w = {}; P.stam = 100; confirmId = null;
+  P.char.setMuscles(bodyMap()); setAura(id); refreshBody(); persist();
+  toast('✨ Aura ' + A.name + '! Tudo voltou ao nível zero — agora você treina ×' + A.mult + ' mais rápido');
+}
+
+
+/* ---------- jogadores online ---------- */
+const remotes = {};
+const mapObj = a => { const o = {}; MUS.forEach((k, i) => o[k] = a[i] || 0); return o; };
+function dropRemote(u) {
+  const r = remotes[u]; if (!r) return;
+  relRemote(r); scene.remove(r.c.root); scene.remove(r.label); if (r.aura) r.aura.dispose();
+  delete remotes[u];
+}
+function relRemote(r) {
+  if (r.st) { scene.add(r.c.root); r.st.leave(r.c); if (r.st.occ === r) r.st.occ = null; r.st = null; }
+}
+Net.onLeave = u => { toast((remotes[u] ? remotes[u].name : 'Jogador') + ' saiu'); dropRemote(u); updateNetTag(); };
+Net.onClear = () => Object.values(remotes).forEach(relRemote);
+Net.onState = (u, d) => {
+  let r = remotes[u];
+  if (!r) {
+    const c = new Rg.Char({ skin: d.skin, shorts: d.shorts, hair: HAIRS[2], m: d.m ? mapObj(d.m) : {} });
+    scene.add(c.root);
+    r = remotes[u] = { uid: u, remote: true, name: d.name, c, label: makeLabel(d.name, '#9dd3ff'), aura: null, tier: -1, pos: V(d.x, 0, d.z), yaw: d.yaw, walkT: 0, amp: 0, st: null, d, tt: 0 };
+    toast('🌐 ' + d.name + ' entrou na sala'); updateNetTag();
+  }
+  r.d = d; r.tt = 0; r.name = d.name;
+  if (d.m) r.c.setMuscles(mapObj(d.m));
+};
+function updateRemotes(dt, time) {
+  for (const u in remotes) {
+    const r = remotes[u], d = r.d, c = r.c;
+    r.tt += dt;
+    if (r.tt > 10) { dropRemote(u); continue; }
+    const here = d.map === curMap.id;
+    c.root.visible = here; r.label.visible = here;
+    if (r.aura) r.aura.group.visible = here;
+    if (!here) { relRemote(r); continue; }
+    if (r.tier !== d.a) { if (r.aura) r.aura.dispose(); r.aura = null; r.tier = d.a; if (d.a) { r.aura = new Aura(d.a, .7); scene.add(r.aura.group); } }
+    const k = 1 - Math.exp(-12 * dt);
+    const st = d.s ? stations.find(q => q.id === d.s) : null;
+    if (st && st.occ && st.occ !== r) { relRemote(r); }
+    if (st && (!st.occ || st.occ === r)) {
+      if (r.st !== st) { relRemote(r); r.st = st; st.occ = r; st.group.add(c.root); }
+      if (r.w !== d.w) { r.w = d.w; st.setWeight(d.w); }
+      st.pose(c, d.e || 0, dt); c.setFace((d.e || 0) > .05 && !st.continuous ? 'effort' : 'smile');
+      r.pos.copy(st.useW);
+    } else {
+      relRemote(r);
+      r.pos.x += (d.x - r.pos.x) * k; r.pos.z += (d.z - r.pos.z) * k; r.yaw += angDiff(r.yaw, d.yaw) * k;
+      const moving = Math.hypot(d.x - r.pos.x, d.z - r.pos.z) > .15 || d.amp > .3;
+      r.amp += ((moving ? 1 : 0) - r.amp) * k;
+      if (moving) r.walkT += dt * (d.run ? 14 : 10.5);
+      poseFree(c, r.pos, r.yaw, 0, r.walkT, r.amp, !!d.run, time);
+      c.setFace('smile');
+    }
+    c.tick(dt);
+    const h = c.headWorld(); r.label.position.set(h.x, h.y + .2, h.z);
+    if (r.aura) { const rp = c.root.getWorldPosition(new T.Vector3()); r.aura.group.position.set(rp.x, 0, rp.z); r.aura.update(dt); }
+  }
+}
+let netT = 0, netM = 0;
+function netTick(dt) {
+  if (!Net.role) return;
+  netT += dt; if (netT < .1) return; netT = 0;
+  const rp = P.char.root.getWorldPosition(new T.Vector3());
+  const d = { name: G.name, skin: G.skin, shorts: G.shorts, map: curMap.id, x: rp.x, z: rp.z, yaw: P.yaw, amp: P.amp, run: !!(keys.ShiftLeft || keys.ShiftRight), a: G.aura };
+  if (P.state === 'ex' && P.st) { d.s = P.st.id; d.e = +(P.eNow || 0).toFixed(3); d.w = P.w; }
+  netM -= .1; if (netM <= 0) { netM = 3; d.m = MUS.map(k => +mval(k).toFixed(3)); }
+  Net.send(d);
+}
+function updateNetTag() {
+  const t = $('netTag');
+  if (!Net.role) { t.classList.add('hidden'); return; }
+  t.classList.remove('hidden'); t.innerHTML = '🌐 Sala <b>' + Net.code + '</b> · ' + Net.count() + ' jogador(es)';
+}
+Net.onStatus = () => updateNetTag();
+
+/* menu online */
+(function () {
+  const st = m => { $('onSt').textContent = m; };
+  $('onHost').onclick = () => {
+    const nm = ($('nameIn').value || 'Bloquinho').slice(0, 14);
+    st('Criando sala…');
+    Net.host(nm).then(code => { $('onCode').value = code; st('Sala criada! Passe o código ' + code + ' para os amigos e clique em ENTRAR NA ACADEMIA.'); }).catch(e => st(e.message));
+  };
+  $('onJoin').onclick = () => {
+    const nm = ($('nameIn').value || 'Bloquinho').slice(0, 14);
+    st('Conectando…');
+    Net.join($('onCode').value, nm).then(code => st('Conectado à sala ' + code + '! Clique em ENTRAR NA ACADEMIA.')).catch(e => st(e.message));
+  };
+})();
+
+/* ---------- HUD por frame ---------- */
+let lastTrain = '';
+function showTrain(on) {
+  $('train').classList.toggle('hidden', !on);
+  showAnat(on);
+  if (!on) return;
+  const st = P.st;
+  $('trName').textContent = st.name;
+  $('trChips').innerHTML = Object.keys(st.shares).map(k => '<span class="chip">' + MN[k] + '</span>').join('') +
+    (st.extra && st.wtype !== 'speed' ? '<span class="chip" style="background:#5a2d8f;border-color:#c58bff">Tendões</span><span class="chip" style="background:#5a2d8f;border-color:#c58bff">Articulações</span>' : '') +
+    (st.endurance ? '<span class="chip" style="background:#1f4f8f;border-color:#6fb4ff">Resistência máxima ↑</span>' : '');
+  const wc = st.wtype === 'none';
+  $('trW').style.display = wc ? 'none' : 'flex';
+  $('trKeys').innerHTML = st.continuous
+    ? '<b>↑↓</b> velocidade &nbsp; <b>E</b>/<b>Esc</b> descer &nbsp; (cada segundo aumenta sua resistência máxima)'
+    : '<b>Espaço</b> (segure) repetir &nbsp; ' + (wc ? '' : '<b>↑↓</b> peso &nbsp; ') + '<b>E</b>/<b>Esc</b> sair';
+  refreshBody();
+}
+function updateHUD(dt) {
+  const mst = maxStam();
+  const pct = P.stam / mst;
+  $('stFill').style.width = (pct * 100) + '%';
+  $('stFill').style.background = pct > .5 ? 'linear-gradient(#7dff8a,#25b83a)' : pct > .22 ? 'linear-gradient(#ffe46b,#e0a800)' : 'linear-gradient(#ff8a8a,#d12c2c)';
+  $('stTxt').textContent = Math.round(P.stam) + ' / ' + Math.floor(mst);
+  $('stLv').textContent = 'máx. ' + Math.floor(mst);
+  $('stam').classList.toggle('low', pct < .15);
+  $('stState').textContent = P.drink > 0 ? 'Hidratando...' : pct < .15 ? 'Exausto! Descanse ou beba água' : P.state === 'free' ? 'Descansando recupera mais rápido' : '';
+  const hint = $('hint');
+  if (P.state === 'free' && G.started && !modal) {
+    const sp = nearSpot();
+    if (sp) {
+      const st = sp.st, busy = st && st.occ && st.occ !== P;
+      hint.innerHTML = '<b>E</b>' + (sp.type === 'bus' ? 'Pegar o ônibus (trocar de academia)' : sp.type === 'shop' ? 'Abrir a loja' : sp.type === 'arena' ? 'Inscrever-se no torneio' : st.kind === 'water' ? 'Beber água' : 'Treinar: ' + st.name) + (busy ? ' <small>(ocupado — pedir o lugar)</small>' : '');
+      hint.classList.remove('hidden');
+    } else hint.classList.add('hidden');
+  } else hint.classList.add('hidden');
+  if (P.state === 'ex' && P.st) {
+    const st = P.st;
+    const wv = st.wtype === 'none' ? '' : P.w;
+    const ratio = ratioOf(st, P.w);
+    let cap = '';
+    if (st.wtype === 'speed') cap = 'seu ritmo ideal: ' + speedCap().toFixed(1) + ' km/h';
+    else if (st.wtype !== 'none') cap = 'seu limite aqui: ' + Math.floor(capOf(st)) + ' kg';
+    const over = st.wtype !== 'none' && st.wtype !== 'speed' && P.w > capOf(st) + .01;
+    const key = [wv, cap, P.reps, Math.round(P.ct), over, Math.round(G.stamMax)].join('|');
+    if (key !== lastTrain) {
+      lastTrain = key;
+      $('wVal').innerHTML = wv + '<small>' + st.unit + (st.wtype === 'dumbbell' ? ' (cada)' : '') + '</small>';
+      $('wCap').textContent = over ? 'pesado demais! (' + cap + ')' : cap; $('wCap').className = over ? 'over' : '';
+      const cost = st.continuous ? 0 : repCost(st, ratio);
+      $('trInfo').innerHTML = st.continuous ? 'Tempo: <b>' + Math.floor(P.ct) + ' s</b>' : 'Repetições: <b>' + P.reps + '</b> &nbsp;·&nbsp; custo por rep: <b>' + cost.toFixed(1) + '</b> de resistência';
+    }
+    $('trBarF').style.width = (P.rep ? Math.min(1, P.rep.p) * 100 : 0) + '%';
+    updateAnat();
+  }
+  // rótulos
+  const hw = P.char.headWorld(); P.label.position.set(hw.x, hw.y + .2, hw.z); P.label.visible = G.started;
+  npcs.forEach(n => { const h = n.c.headWorld(); n.label.position.set(h.x, h.y + .2, h.z); });
+  // auras
+  if (P.aura) { const rp = P.char.root.getWorldPosition(new T.Vector3()); P.aura.group.position.set(rp.x, P.state === 'tour' ? ARENA.stage.y : 0, rp.z); P.aura.update(dt); }
+  npcs.forEach(n => { if (n.aura) { const rp = n.c.root.getWorldPosition(new T.Vector3()); n.aura.group.position.set(rp.x, 0, rp.z); n.aura.update(dt); } });
+  pedAuras.forEach(a => a.update(dt));
+}
+
+/* ---------- laço ---------- */
+let time = 0, last = performance.now();
+function step(dt) {
+  time += dt;
+  for (const id in G.buffs) { if (G.buffs[id] > 0) { G.buffs[id] -= dt; if (G.buffs[id] <= 0) { delete G.buffs[id]; toast('Efeito acabou'); } } }
+  sun.position.set(cam.tgt.x + 22, 46, cam.tgt.z + 16); sun.target.position.copy(cam.tgt); sun.target.updateMatrixWorld();
+  Tourney.update(dt);
+  updatePlayer(dt, time);
+  npcs.forEach(n => updateNpc(n, dt, time));
+  updateRemotes(dt, time); netTick(dt);
+  P.char.tick(dt); npcs.forEach(n => n.c.tick(dt));
+  updateCamera(dt);
+  updateHUD(dt);
+  if (!P._bt) P._bt = 0; P._bt += dt; if (P._bt > .5) { P._bt = 0; if (G.started) { refreshBody(); refreshInv(); } }
+}
+function frame(now) {
+  const dt = Math.min(.05, (now - last) / 1000); last = now;
+  step(dt);
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
+}
+Tourney.init({
+  scene, Rg, Aura, G, P, cam, keys, arena: { stage: { x: 46, y: .72, z: 63 }, desk: [46, 50.3] }, makeStation: id => Gym.makeStation(id, curMap.eq), capOf, avgFrac, maxStam, auraMult,
+  arenaCfg: () => curMap.arena,
+  abilityOf: (st, type) => type === 'speed' ? speedCap() * 1.15 : type === 'reps' ? repsCap() : capOf(st),
+  physiqueScore,
+  flexPose: (c, pos, yaw, y, k) => { poseFree(c, pos, yaw, y, 0, 0, false, 0); if (k > 0) { const sn = c.snapshot(); applyFlex(c, pos, yaw); c.blendFrom(sn, k); } c.setFace(k > .3 ? 'effort' : 'smile'); },
+  poseFree, camFor, addMoney, persist, setModal: v => { modal = v; }, sfx: () => { },
+  hudTour: on => { $('tourBar').classList.toggle('hidden', !on); }
+});
+const repsCap = () => 12 + (G.stamMax - 100) * .12 + 45 * avgFrac() + 20 * tjFrac();
+function physiqueScore() {
+  const v = MUS.map(mval), avg = v.reduce((a, b) => a + b, 0) / v.length, spread = Math.max(...v) - Math.min(...v);
+  return 100 * (.55 * avg + .2 * (1 - spread) + .25 * tjFrac());
+}
+$('netTag').classList.add('hidden');
+loadMap(G.map);
+refreshInv(); refreshBody(); updateNetTag();
+requestAnimationFrame(frame);
+
+window.GYMDBG = {
+  get world() { return world; }, get stations() { return stations; }, get pedAuras() { return pedAuras; }, loadMap, openMaps, remotes, Net, MAPS, media, get curMap() { return curMap; }, openShop, closeShop, buyAura, useItem, addMoney, Tourney, setAura,
+  P, G, cam, npcs, step, scene, camera, renderer, keys,
+  render: () => renderer.render(scene, camera),
+  setAll(l) { KEYS.forEach(k => { G.lv[k].L = l; G.lv[k].xp = 0; }); P.char.setMuscles(bodyMap()); refreshBody(); },
+  start() { $('go').onclick(); },
+  use(id) { const st = stations.find(s => s.id === id); P.pos.copy(st.useW); startEx(st); },
+  stop: stopEx, tryRep
+};
+})();

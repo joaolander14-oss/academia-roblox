@@ -184,7 +184,7 @@ function buildRoster(ev) {
     list.sort((a, b) => a.r - b.r);                 // ordem de entrada
     list.forEach(x => { x.val = type === 'physique' ? x.score : x.cap * x.roll; x.fin = true; });
     const order = list.slice().sort((a, b) => b.val - a.val || a.r - b.r);
-    const base = type === 'physique' ? Math.round((60 + order[0].val * 6) * C.auraMultOf(order[0]) * ev.cfg.prize) : Math.round((40 + order[0].val * (KIND[type] || 2)) * C.auraMultOf(order[0]) * ev.cfg.prize);
+    const base = type === 'physique' ? Math.round((60 + order[0].val * 6) * C.auraMultOf(order[0]) * ev.cfg.prize * (1 + C.mapIdx() * .5)) : Math.round((40 + order[0].val * (KIND[type] || 2)) * C.auraMultOf(order[0]) * ev.cfg.prize * (1 + C.mapIdx() * .5));
     order.forEach((x, i) => { x.place = i; x.prize = i < 4 ? Math.round(base * SHARE[i]) : 0; });
     ev.order = order;
   } else {
@@ -194,7 +194,7 @@ function buildRoster(ev) {
     const fin = list.filter(x => x.fin).sort((a, b) => a.bid - b.bid || a.r - b.r);
     list.splice(0, list.length, ...fin.concat(list.filter(x => !x.fin)));
     const ok = fin.filter(x => x.ok).sort((a, b) => b.bid - a.bid || a.r - b.r), win = ok[0];
-    const base = win ? Math.round((30 + win.bid * KIND[type]) * C.auraMultOf(win) * ev.cfg.prize) : 0;
+    const base = win ? Math.round((30 + win.bid * KIND[type]) * C.auraMultOf(win) * ev.cfg.prize * (1 + C.mapIdx() * .5)) : 0;
     ok.forEach((x, i) => { x.place = i; x.prize = i < 4 ? Math.round(base * SHARE[i]) : 0; });
     ev.order = ok.concat(byBid.filter(x => !x.ok || !x.fin).filter(x => !ok.includes(x)));
   }

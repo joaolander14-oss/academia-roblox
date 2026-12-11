@@ -268,8 +268,8 @@ class Char {
     // shorts / cintura (acompanham a musculatura)
     const wF = cz + (.6 - cz) * (TB + .08 + .45 * ab * bump(.15, .38, .5)) + .04;
     const wB = cz - (cz + .51) * (TB + .08 + .7 * po * bump(.15, 0, .4)) - .04;
-    this.waist.scale.set(1.86 * (TB + .1) + .08, .62, wF - wB);
-    this.waist.position.set(0, .13, (wF + wB) / 2);
+    this.waist.scale.set(1.86 * (TB + .1) + .08, .55, wF - wB);
+    this.waist.position.set(0, .07, (wF + wB) / 2);
     this.legs.forEach(l => {
       const t = .25;
       const sx = LB + .5 * ((qu + po) / 2) * bump(t, .42, .62), sf = LB + .85 * qu * bump(t, .42, .62), sb = LB + .85 * po * bump(t, .42, .62);
@@ -290,7 +290,7 @@ class Char {
     this.blobs = [];
     const add = (parent, key, pos, base, grow, thr) => {
       const m = new T.Mesh(geo, this.mSkin); m.castShadow = true; m.frustumCulled = false; parent.add(m);
-      this.blobs.push({ m, key, pos, base, grow, thr: thr || 0 });
+      this.blobs.push({ m, key, pos, base, grow, thr: thr || 0, parent });
     };
     const tp = this.torso;
     [1, -1].forEach(s => {
@@ -308,7 +308,9 @@ class Char {
       add(this.legs[i].up, 'posterior', [0, -.5, -.3], [.14, .26, .08], [.14, .1, .14], .12);
     });
     add(tp, 'lombar', [0, .35, -.36], [.18, .3, .06], [.2, .1, .14], .1);
-    [-1, 1].forEach(sx => [0, 1, 2].forEach(r => add(tp, 'abdomen', [sx * .19, .66 - r * .24, .44], [.11, .09, .05], [.05, .04, .09], .25)));
+    // abdômen: reto abdominal em 4 fileiras x 2 colunas (oito gomos) + serrátil nas costelas
+    [-1, 1].forEach(sx => [0, 1, 2, 3].forEach(r => add(tp, 'abdomen', [sx * .17, .85 - r * .14, .47], [.1, .06, .04], [.05, .035, .075 - r * .006], .2 + r * .05)));
+    [-1, 1].forEach(sx => [0, 1, 2].forEach(r => add(tp, 'obliquos', [sx * (.5 - r * .03), .98 - r * .17, .3], [.05, .06, .05], [.04, .03, .05], .15)));
   }
   _blobGrow() {
     const Mv = k => Math.min(1.15, this.m[k] + this.pump[k]);
@@ -316,7 +318,17 @@ class Char {
       const v = Mv(b.key), t = Math.max(0, (v - b.thr) / (1 - b.thr));
       const e = t * t * (3 - 2 * t);
       b.m.visible = e > .02;
-      if (b.m.visible) { b.m.position.set(b.pos[0], b.pos[1], b.pos[2]); b.m.scale.set(b.base[0] * (.4 + .6 * e) + b.grow[0] * e, b.base[1] * (.4 + .6 * e) + b.grow[1] * e, b.base[2] * (.4 + .6 * e) + b.grow[2] * e); }
+      if (b.m.visible) {
+        const D = this.dim; let z = b.pos[2];
+        if (b.parent === this.torso && D.frontAbs !== undefined) {
+          if (b.key === 'abdomen') z = D.frontAbs - .03;
+          else if (b.key === 'peito') z = D.frontChest - .07;
+          else if (b.key === 'costas' || b.key === 'trapezio') z = -D.backUp + .07;
+          else if (b.key === 'lombar') z = -(D.backUp + D.backLow) / 2 + .07;
+          else if (b.key === 'posterior') z = -D.backLow + .07;
+          else if (b.key === 'obliquos' && b.pos[2] > .2) z = D.frontAbs - .22;
+        }
+        b.m.position.set(b.pos[0], b.pos[1], z); b.m.scale.set(b.base[0] * (.4 + .6 * e) + b.grow[0] * e, b.base[1] * (.4 + .6 * e) + b.grow[1] * e, b.base[2] * (.4 + .6 * e) + b.grow[2] * e); }
     }
   }
 

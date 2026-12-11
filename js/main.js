@@ -26,14 +26,14 @@ const NAME = k => k === 'tendoes' ? 'Tendões' : k === 'articulacoes' ? 'Articul
 const G = {
   name: sv.name || 'Bloquinho', skin: sv.skin || SKINS[0], shorts: sv.shorts || SHORTS[0], lv: {}, w: sv.w || {}, started: false,
   map: sv.map || 'bairro', unlocked: sv.unlocked || 0, money: sv.money !== undefined ? sv.money : 200, aura: sv.aura || 0, stamMax: sv.stamMax || 100, inv: sv.inv || {}, buffs: sv.buffs || {}, rebirths: sv.rebirths || 0,
-  unl: sv.unl || {}, trainers: sv.trainers || {}, miss: sv.miss || { list: [], done: 0 }
+  unl: sv.unl || {}, trainers: sv.trainers || {}, miss: (sv.miss && sv.miss.maps) ? sv.miss : { maps: {}, done: (sv.miss && sv.miss.done) || 0 }
 };
 KEYS.forEach(k => { const s = sv.lv && sv.lv[k]; G.lv[k] = { L: s ? s.L : 1, xp: s ? s.xp : 0 }; });
 function persist() {
   try { localStorage.setItem(SAVE, JSON.stringify({ name: G.name, skin: G.skin, shorts: G.shorts, lv: G.lv, w: G.w, money: G.money, map: G.map, unlocked: G.unlocked, aura: G.aura, stamMax: G.stamMax, inv: G.inv, buffs: G.buffs, rebirths: G.rebirths, unl: G.unl, trainers: G.trainers, miss: G.miss })); } catch (e) { }
 }
 const maxL = () => 100;
-const need = L => Math.round(30 * Math.pow(1.045, L - 1));
+const need = L => Math.round(30 * Math.pow(1.055, L - 1) * (1 + (L - 1) / 15));
 const isOn = k => CORE.includes(k) || EXTRA.includes(k) || !!G.unl[k];
 const ACTK = () => KEYS.filter(isOn);
 function mval(k) { if (!isOn(k)) return 0; const s = G.lv[k]; if (s.L >= maxL(k)) return 1; return clamp(((s.L - 1) + s.xp / need(s.L)) / (maxL(k) - 1), 0, 1); }
@@ -656,7 +656,7 @@ const ANAT = (function () {
   const front = '<g transform="translate(110 0)">' +
     ci(-48, 84, 17, 'ombros') + ci(48, 84, 17, 'ombros') +
     '<rect class="mz" data-m="peito" x="-34" y="84" width="32" height="38" rx="12"/><rect class="mz" data-m="peito" x="2" y="84" width="32" height="38" rx="12"/>' +
-    '<rect class="mz" data-m="abdomen" x="-22" y="126" width="44" height="72" rx="10"/>' +
+    [0, 1, 2, 3].map(r => [-1, 1].map(sx => '<rect class="mz" data-m="abdomen" x="' + (sx < 0 ? -21 : 2) + '" y="' + (128 + r * 18) + '" width="19" height="16" rx="5"/>').join('')).join('') +
     el(-30, 160, 7, 24, 'obliquos', 6) + el(30, 160, 7, 24, 'obliquos', -6) +
     el(-64, 122, 11, 26, 'biceps', 8) + el(64, 122, 11, 26, 'biceps', -8) +
     el(-76, 176, 10, 28, 'antebraco', 8) + el(76, 176, 10, 28, 'antebraco', -8) +
@@ -711,62 +711,85 @@ function updateAnat() {
 }
 
 
-/* ---------- missões ---------- */
-function newMission() {
-  return Extras.mission({ idx: curIdx(), keys: ACTK().filter(k => MUS.includes(k)), L: k => G.lv[k].L, stamMax: G.stamMax, avoid: G.miss.list.map(m => m.kind) }, Math.random);
+/* ---------- missões: 16 por academia, cada jogador sorteia 5, uma ativa por vez (aceita no centro de treinadores) ---------- */
+function mState(id) {
+  id = id || G.map;
+  const M = G.miss.maps = G.miss.maps || {};
+  if (!M[id]) {
+    const idx = Math.max(0, MAPS.findIndex(m => m.id === id)), pool = Extras.missionPool(idx).slice();
+    for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
+    M[id] = { picks: pool.slice(0, 5).map(q => q.id), done: [], active: null, prog: 0 };
+  }
+  return M[id];
 }
-function ensureMissions() { while (G.miss.list.length < 3) G.miss.list.push(newMission()); }
+const mDef = (id, mapId) => Extras.missionPool(Math.max(0, MAPS.findIndex(m => m.id === (mapId || G.map)))).find(q => q.id === id);
+function activeM() { const st = mState(); return st.active ? mDef(st.active) : null; }
+function mProg(q, st) {
+  if (q.kind === 'lvl') return G.lv[q.key].L;
+  if (q.kind === 'stam') return Math.floor(G.stamMax);
+  return st.prog;
+}
 function mEvent(kind, key, n) {
-  const L = G.miss.list; let changed = false;
-  L.forEach(m => {
-    const old = m.prog;
-    if (kind === 'reps' && m.kind === 'reps') m.prog += n;
-    else if (kind === 'repsK' && m.kind === 'repsK' && m.key === key) m.prog += n;
-    else if (kind === 'lvl' && m.kind === 'lvl' && m.key === key) m.prog = G.lv[key].L;
-    else if (kind === 'combo' && ((m.kind === 'combo2' && key >= 2) || (m.kind === 'combo3' && key >= 3))) m.prog += 1;
-    else if (kind === 'tour' && m.kind === 'tour') m.prog = 1;
-    else if (kind === 'podium' && m.kind === 'podium') m.prog = 1;
-    else if (kind === 'earn' && m.kind === 'earn') m.prog += n;
-    else if (kind === 'stam' && m.kind === 'stam') m.prog = Math.floor(G.stamMax);
-    if (m.prog !== old) changed = true;
-  });
-  if (!changed) return;
-  const done = L.filter(m => m.prog >= m.target);
-  done.forEach(m => {
-    G.money += m.reward; G.miss.done++;
-    toast('✅ Missão cumprida! +$ ' + m.reward);
-    L.splice(L.indexOf(m), 1);
+  const st = mState(), q = activeM(); if (!q) return;
+  let hit = false;
+  if (kind === 'reps' && q.kind === 'reps') { st.prog += n; hit = true; }
+  else if (kind === 'repsK' && q.kind === 'repsK' && q.key === key) { st.prog += n; hit = true; }
+  else if (kind === 'combo' && ((q.kind === 'combo2' && key >= 2) || (q.kind === 'combo3' && key >= 3))) { st.prog += 1; hit = true; }
+  else if (kind === 'tour' && q.kind === 'tour') { st.prog = 1; hit = true; }
+  else if (kind === 'podium' && q.kind === 'podium') { st.prog = 1; hit = true; }
+  else if (kind === 'earn' && q.kind === 'earn') { st.prog += n; hit = true; }
+  else if ((kind === 'lvl' && q.kind === 'lvl') || (kind === 'stam' && q.kind === 'stam') || kind === 'chk') hit = true;
+  if (!hit) return;
+  if (mProg(q, st) >= q.target) {
+    G.money += q.reward; G.miss.done++; st.done.push(q.id); st.active = null; st.prog = 0;
+    toast('✅ Missão cumprida! +$ ' + q.reward);
     Extras.TIERS.forEach(t => { if (G.miss.done >= t.n && !G.unl[t.key]) { G.unl[t.key] = true; toast('🔓 Liberado: ' + t.txt); P.char.setMuscles(bodyMap()); } });
-  });
-  if (done.length) { ensureMissions(); persist(); }
+    persist();
+    if (!$('trn').classList.contains('hidden')) renderTrn();
+  }
   renderMissions();
 }
 let missKey = '';
 function renderMissions() {
   const el = $('missions'); if (!el) return;
-  ensureMissions();
-  const nxt = Extras.TIERS.find(t => !G.unl[t.key]);
-  const key = G.mhide + '|' + G.money + '|' + G.miss.done + '|' + G.miss.list.map(m => m.id + m.prog).join();
+  const st = mState(), q = activeM(), nxt = Extras.TIERS.find(t => !G.unl[t.key]);
+  const pr = q ? Math.min(mProg(q, st), q.target) : 0;
+  const key = G.mhide + '|' + G.map + '|' + G.miss.done + '|' + (q ? q.id + pr : '-') + '|' + st.done.length;
   if (key === missKey) return; missKey = key;
-  if (G.mhide) { el.innerHTML = '<h3><span>📜 MISSÕES</span><small>M abrir</small></h3>'; el.onclick = () => { G.mhide = false; renderMissions(); }; return; }
+  if (G.mhide) { el.innerHTML = '<h3><span>📜 MISSÃO</span><small>M abrir</small></h3>'; el.onclick = () => { G.mhide = false; renderMissions(); }; return; }
   el.onclick = null;
-  el.innerHTML = '<h3 id="mhh"><span>📜 MISSÕES (' + G.miss.done + ')</span><small>M fechar</small></h3>' + G.miss.list.map(m =>
-    '<div class="ms"><div class="t"><span>' + m.text + '</span><b>$' + m.reward + '</b></div><div class="mb"><div style="width:' + Math.min(100, (m.kind === 'lvl' || m.kind === 'stam' ? 0 : 0) + m.prog / m.target * 100) + '%"></div></div></div>').join('') +
-    (nxt ? '<div style="opacity:.7;margin-top:4px">Próximo desbloqueio: ' + Math.max(0, nxt.n - G.miss.done) + ' missão(ões) — ' + nxt.txt + '</div>' : '<div style="opacity:.7;margin-top:4px">Tudo desbloqueado!</div>');
+  el.innerHTML = '<h3><span>📜 MISSÃO (' + st.done.length + '/5 aqui)</span><small>M fechar</small></h3>' + (q ?
+    '<div class="ms"><div class="t"><span>' + q.text + '</span><b>$' + q.reward + '</b></div><div class="mb"><div style="width:' + Math.min(100, pr / q.target * 100) + '%"></div></div><div style="opacity:.7">' + pr + ' / ' + q.target + '</div></div>' :
+    '<div style="opacity:.8">' + (st.done.length >= 5 ? '✅ Você concluiu as 5 missões desta academia!' : 'Nenhuma missão ativa — pegue uma no <b>Centro de Treinadores</b>.') + '</div>') +
+    (nxt ? '<div style="opacity:.7;margin-top:4px">Próximo desbloqueio: ' + Math.max(0, nxt.n - G.miss.done) + ' missão(ões) — ' + nxt.txt + '</div>' : '');
 }
 
-/* ---------- centro de treinadores ---------- */
+/* ---------- centro de treinadores (treinadores + missões) ---------- */
+let trnTab = 'tr';
 function openTrn() { modal = true; $('trn').classList.remove('hidden'); renderTrn(); }
 function closeTrn() { if ($('trn').classList.contains('hidden')) return; $('trn').classList.add('hidden'); modal = false; }
 $('trnX').onclick = closeTrn;
 function renderTrn() {
-  const pool = Extras.trainerPool(curIdx()), ids = G.trainers[G.map] || [];
+  const pool = Extras.trainerPool(curIdx()), ids = G.trainers[G.map] || [], st = mState();
   $('trnMoney').textContent = '$ ' + G.money;
-  $('trnBody').innerHTML = '<p style="font-size:13px;opacity:.85;margin-bottom:10px">Contrate até <b>3 treinadores</b> neste centro. Cada um multiplica o XP de suas especialidades enquanto você treina <b>nesta academia</b>. Contratados: <b>' + ids.length + ' / 3</b></p><div class="grid">' +
-    pool.map(t => {
-      const h = ids.includes(t.id);
-      return '<div class="card tcard' + (h ? ' hired' : '') + '"><h4>🧑‍🏫 ' + t.name + '</h4><div class="foc">Especialidade: ' + t.keys.map(NAME).join(' + ') + '</div><p>Treino <b style="color:#9dff9d">×' + t.boost + '</b> de XP nessa especialidade.</p><div class="pr"><span>' + (h ? 'contratado' : '$ ' + t.price) + '</span><button data-t="' + t.id + '"' + (!h && (G.money < t.price || ids.length >= 3) ? ' disabled' : '') + (h ? ' style="background:#d23b32"' : '') + '>' + (h ? 'Dispensar' : 'Contratar') + '</button></div></div>';
-    }).join('') + '</div>';
+  let h = '<div class="tabs"><button data-tab="tr" class="' + (trnTab === 'tr' ? 'on' : '') + '">🧑‍🏫 Treinadores</button><button data-tab="ms" class="' + (trnTab === 'ms' ? 'on' : '') + '">📜 Missões (' + st.done.length + '/5)</button></div>';
+  if (trnTab === 'tr') {
+    h += '<p style="font-size:13px;opacity:.85;margin-bottom:10px">Contrate até <b>3 treinadores</b>: eles <b>seguem você</b> como mascotes e multiplicam o XP da especialidade deles enquanto você treina <b>nesta academia</b>. Contratados: <b>' + ids.length + ' / 3</b></p><div class="grid">' +
+      pool.map(t => {
+        const hh = ids.includes(t.id);
+        return '<div class="card tcard' + (hh ? ' hired' : '') + '"><h4>🧑‍🏫 ' + t.name + '</h4><div class="foc">Especialidade: ' + t.keys.map(NAME).join(' + ') + '</div><p>Treino <b style="color:#9dff9d">×' + t.boost + '</b> de XP nessa especialidade.</p><div class="pr"><span>' + (hh ? 'contratado' : '$ ' + t.price) + '</span><button data-t="' + t.id + '"' + (!hh && (G.money < t.price || ids.length >= 3) ? ' disabled' : '') + (hh ? ' style="background:#d23b32"' : '') + '>' + (hh ? 'Dispensar' : 'Contratar') + '</button></div></div>';
+      }).join('') + '</div>';
+  } else {
+    const q = activeM();
+    h += '<p style="font-size:13px;opacity:.85;margin-bottom:10px">Cada academia tem <b>5 missões</b> sorteadas só para você (de um total de 16). Só dá para fazer <b>uma por vez</b>. Missões concluídas pagam dinheiro e liberam músculos novos.</p><div class="grid">' +
+      st.picks.map((id, i) => {
+        const d = mDef(id), done = st.done.includes(id), act = st.active === id;
+        return '<div class="card' + (done ? ' hired' : act ? ' cur' : '') + '"><h4>Missão ' + (i + 1) + '</h4><p>' + d.text + '</p><div class="pr"><span>$ ' + d.reward + '</span>' + (done ? '<span>✅ concluída</span>' : act ? '<span>em andamento</span>' : '<button data-q="' + id + '"' + (q ? ' disabled' : '') + '>Aceitar</button>') + '</div></div>';
+      }).join('') + '</div>' + (q ? '<p style="margin-top:10px;font-size:13px;opacity:.8">Termine a missão ativa para pegar outra.</p>' : '');
+  }
+  $('trnBody').innerHTML = h;
+  $('trnBody').querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { trnTab = b.dataset.tab; renderTrn(); });
+  $('trnBody').querySelectorAll('[data-q]').forEach(b => b.onclick = () => { st.active = b.dataset.q; st.prog = 0; toast('📜 Missão aceita!'); persist(); mEvent('chk'); renderMissions(); renderTrn(); });
   $('trnBody').querySelectorAll('[data-t]').forEach(b => b.onclick = () => {
     const t = pool.find(x => x.id === b.dataset.t), L = G.trainers[G.map] = G.trainers[G.map] || [];
     const i = L.indexOf(t.id);
@@ -775,21 +798,40 @@ function renderTrn() {
     refreshBody(); persist(); renderTrn(); placeTrainers();
   });
 }
-let trainerObjs = [];
+/* treinadores = mascotes que seguem o jogador */
+let pets = [];
 function placeTrainers() {
-  trainerObjs.forEach(o => { scene.remove(o); const k = dyn.indexOf(o); if (k >= 0) dyn.splice(k, 1); });
-  trainerObjs = [];
-  const tc = stations.trainer; if (!tc) return;
+  pets.forEach(p => { scene.remove(p.c.root); scene.remove(p.lb); });
+  pets = [];
   const ids = G.trainers[G.map] || [], pool = Extras.trainerPool(curIdx());
   ids.forEach((id, i) => {
     const t = pool.find(x => x.id === id); if (!t) return;
-    const sp = tc.spots[i];
-    const m = {}; MUS.forEach(k => m[k] = .55 + .3 * (i / 2));
-    const c = new Rg.Char({ skin: SKINS[t.skin], shorts: SHORTS[t.shorts], hair: HAIRS[1], m });
-    scene.add(c.root); track(c.root); trainerObjs.push(c.root);
-    poseFree(c, V(sp[0], 0, sp[1]), Math.PI, 0, 0, 0, false, 0);
-    const lb = track(makeLabel(t.name.split(' ').slice(-1)[0] + ' · ' + t.keys.map(NAME)[0] + ' ×' + t.boost, '#9dd3ff')); trainerObjs.push(lb);
-    const h = c.headWorld(); lb.position.set(h.x, h.y + .2, h.z); lb.scale.set(3.8, .62, 1);
+    const m = {}; MUS.forEach(k => m[k] = .5 + .35 * (i / 2));
+    const c = new Rg.Char({ skin: SKINS[t.skin], shorts: SHORTS[t.shorts], hair: HAIRS[t.hair % HAIRS.length], m });
+    scene.add(c.root);
+    const lb = makeLabel(t.name.split(' ').slice(-2).join(' ') + ' ×' + t.boost, '#9dd3ff'); scene.add(lb); lb.scale.set(3.6, .6, 1);
+    const ang = [1.3, -1.3, 2.6][i];
+    pets.push({ c, lb, i, ang, pos: V(P.pos.x + Math.sin(ang) * 2.5, 0, P.pos.z + Math.cos(ang) * 2.5), yaw: 0, walkT: 0, amp: 0, t });
+  });
+}
+function updatePets(dt, time) {
+  pets.forEach(p => {
+    const away = P.state === 'tour';
+    const ex = P.state === 'ex' && P.st;
+    const base = ex ? P.st.useW : P.pos;
+    const bx = base.x + Math.sin(P.yaw + p.ang) * (ex ? 2.8 : 2.2), bz = base.z + Math.cos(P.yaw + p.ang) * (ex ? 2.8 : 2.2);
+    p.c.root.visible = p.lb.visible = !away;
+    if (away) return;
+    const dx = bx - p.pos.x, dz = bz - p.pos.z, d = Math.hypot(dx, dz);
+    if (d > 14) { p.pos.set(bx, 0, bz); }
+    else if (d > .25) { const sp = Math.min(d * 4, d > 3 ? 9 : 5.5) * dt; p.pos.x += dx / d * sp; p.pos.z += dz / d * sp; p.yaw += angDiff(p.yaw, Math.atan2(dx, dz)) * Math.min(1, dt * 10); }
+    else p.yaw += angDiff(p.yaw, P.yaw) * Math.min(1, dt * 4);
+    const mv = d > .4;
+    p.amp += ((mv ? 1 : 0) - p.amp) * Math.min(1, dt * 8);
+    if (mv) p.walkT += dt * (d > 3 ? 14 : 10);
+    poseFree(p.c, p.pos, p.yaw, 0, p.walkT, p.amp, d > 3, time + p.i);
+    p.c.setFace('smile'); p.c.tick(dt);
+    const h = p.c.headWorld(); p.lb.position.set(h.x, h.y + .2, h.z);
   });
 }
 
@@ -1095,7 +1137,7 @@ function step(dt) {
   if (G.started) Tourney.update(dt);
   updatePlayer(dt, time);
   npcs.forEach(n => updateNpc(n, dt, time));
-  updateRemotes(dt, time); netTick(dt);
+  updateRemotes(dt, time); updatePets(dt, time); netTick(dt);
   P.char.tick(dt); npcs.forEach(n => n.c.tick(dt));
   updateCamera(dt);
   updateHUD(dt);

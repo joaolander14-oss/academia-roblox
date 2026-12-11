@@ -6,14 +6,14 @@ const T = THREE;
 /* mult = velocidade de treino; custo = preço; comprar uma aura nova ZERA todo o progresso */
 const AURAS = [
   { id: 0, name: 'Sem aura', rar: '—', cost: 0, mult: 1, color: '#9aa4b2' },
-  { id: 1, name: 'Poeira de Giz', rar: 'Comum', cost: 400, mult: 1.35, color: '#f2f2f2' },
-  { id: 2, name: 'Brisa Verde', rar: 'Incomum', cost: 1100, mult: 1.8, color: '#4cff7a' },
-  { id: 3, name: 'Raio Azul', rar: 'Rara', cost: 2500, mult: 2.4, color: '#44aaff' },
-  { id: 4, name: 'Chama Rubra', rar: 'Épica', cost: 5500, mult: 3.2, color: '#ff5a2a' },
-  { id: 5, name: 'Sombra Roxa', rar: 'Épica', cost: 12000, mult: 4.3, color: '#b25cff' },
-  { id: 6, name: 'Ouro Real', rar: 'Lendária', cost: 26000, mult: 6, color: '#ffd23c' },
-  { id: 7, name: 'Arco-Íris', rar: 'Lendária', cost: 55000, mult: 9, color: '#ff66cc', rainbow: true },
-  { id: 8, name: 'Cosmos', rar: 'Mítica', cost: 120000, mult: 14, color: '#6ef0ff', cosmic: true }
+  { id: 1, name: 'Poeira de Giz', rar: 'Comum', cost: 3000, mult: 1.35, color: '#f2f2f2' },
+  { id: 2, name: 'Brisa Verde', rar: 'Incomum', cost: 10000, mult: 1.8, color: '#4cff7a' },
+  { id: 3, name: 'Raio Azul', rar: 'Rara', cost: 32000, mult: 2.4, color: '#44aaff' },
+  { id: 4, name: 'Chama Rubra', rar: 'Épica', cost: 90000, mult: 3.2, color: '#ff5a2a' },
+  { id: 5, name: 'Sombra Roxa', rar: 'Épica', cost: 240000, mult: 4.3, color: '#b25cff' },
+  { id: 6, name: 'Ouro Real', rar: 'Lendária', cost: 600000, mult: 6, color: '#ffd23c' },
+  { id: 7, name: 'Arco-Íris', rar: 'Lendária', cost: 1500000, mult: 9, color: '#ff66cc', rainbow: true },
+  { id: 8, name: 'Cosmos', rar: 'Mítica', cost: 4000000, mult: 14, color: '#6ef0ff', cosmic: true }
 ];
 
 /* fx: xp (×XP), cost (×custo de resistência), cap (×limite de peso), regen (×recuperação), tj (×XP tendões/articulações) */

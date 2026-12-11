@@ -5,8 +5,9 @@
 (function () {
 'use strict';
 const VER = 3, TP = 'acadbloco3/', MAXP = 6;
-const BROKERS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt', 'wss://test.mosquitto.org:8081/mqtt'];
-const Net = { role: null, code: null, uid: Math.random().toString(36).slice(2, 10), status: '', names: {}, onState: null, onLeave: null, onStatus: null, onClear: null };
+const BROKERS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt', 'wss://mqtt-dashboard.com:8884/mqtt', 'wss://test.mosquitto.org:8081/mqtt'];
+const BUILD = 'v9';
+const Net = { build: BUILD, brokers: 0, role: null, code: null, uid: Math.random().toString(36).slice(2, 10), status: '', names: {}, onState: null, onLeave: null, onStatus: null, onClear: null };
 
 const te = new TextEncoder(), td = new TextDecoder();
 const cat = (...parts) => { let n = 0; for (const q of parts) n += q.length; const o = new Uint8Array(n); let i = 0; for (const q of parts) { o.set(q, i); i += q.length; } return o; };
@@ -66,8 +67,17 @@ function pub(m) { m.u = Net.uid; m.q = ++seq; const str = JSON.stringify(m); for
 async function openAll(code) {
   topic = TP + code; seq = 0; lastQ = {}; seen = {};
   mqs = BROKERS.map(u => new Mq(u, (t, pl) => recv(pl)));
-  const r = await Promise.all(mqs.map(async mq => { if (!(await mq.connect(7000))) return false; await mq.sub(topic); return true; }));
-  return r.filter(Boolean).length;
+  Net.brokers = 0;
+  /* não espera o broker mais lento: segue 2 s depois do primeiro conectar (os outros entram em segundo plano) */
+  return new Promise(res => {
+    let pend = mqs.length, first = 0, fin = false;
+    const done = () => { if (!fin) { fin = true; res(Net.brokers); } };
+    mqs.forEach(async mq => {
+      const ok = await mq.connect(8000);
+      if (ok) { await mq.sub(topic); Net.brokers++; if (!first) first = setTimeout(done, 2000); }
+      if (--pend === 0) done();
+    });
+  });
 }
 function recv(pl) {
   let m; try { m = JSON.parse(pl); } catch (e) { return; }
@@ -143,7 +153,7 @@ Net.join = async function (code, name) {
     };
     const hello = () => pub({ t: 'hello', name: name, ver: VER });
     hello(); hi = setInterval(hello, 1500);
-    to = setTimeout(() => end(false, 'Sala não encontrada ou sem resposta. Confira o código (o anfitrião precisa estar com a sala aberta).'), 15000);
+    to = setTimeout(() => end(false, 'Sala não encontrada ou sem resposta. Confira o código; o anfitrião precisa estar com a sala aberta e os DOIS com a mesma versão (' + BUILD + ' — aperte Ctrl+Shift+R). Servidores conectados: ' + Net.brokers + '/' + BROKERS.length + '.'), 15000);
   });
 };
 

@@ -986,7 +986,7 @@ function physiqueScore() {
   const v = MUS.map(mval), avg = v.reduce((a, b) => a + b, 0) / v.length, spread = Math.max(...v) - Math.min(...v);
   return 100 * (.55 * avg + .2 * (1 - spread) + .25 * tjFrac());
 }
-$('netTag').classList.add('hidden');
+$('netTag').classList.add('hidden'); $('netVer').textContent = Net.build;
 loadMap(G.map);
 refreshInv(); refreshBody(); updateNetTag();
 requestAnimationFrame(frame);

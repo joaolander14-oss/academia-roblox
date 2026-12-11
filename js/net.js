@@ -6,7 +6,7 @@
 'use strict';
 const VER = 3, TP = 'acadbloco3/', MAXP = 6;
 const BROKERS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt', 'wss://mqtt-dashboard.com:8884/mqtt', 'wss://test.mosquitto.org:8081/mqtt'];
-const BUILD = 'v10';
+const BUILD = 'v13';
 const Net = { build: BUILD, brokers: 0, role: null, code: null, uid: Math.random().toString(36).slice(2, 10), status: '', names: {}, onState: null, onLeave: null, onStatus: null, onClear: null, onX: null };
 
 const te = new TextEncoder(), td = new TextDecoder();
@@ -89,6 +89,7 @@ function recv(pl) {
   if (onCtl && onCtl(m)) return;
   if (!Net.role) return;
   seen[m.u] = performance.now();
+  if (m.t === 's' && Net.role === 'guest' && m.u === hostUid && m.d && m.d.ct) { const off = m.d.ct - Date.now(); Net.off = Net.offSet ? Net.off + (off - Net.off) * .1 : off; Net.offSet = true; }
   if (m.t === 's') { if (!Net.names[m.u]) Net.names[m.u] = (m.d && m.d.name) || '?'; if (Net.onState) Net.onState(m.u, m.d); statusCount(); }
   else if (m.t === 'x') { if (Net.onX) Net.onX(m.u, m.d); }
   else if (m.t === 'bye') gone(m.u);
@@ -159,7 +160,9 @@ Net.join = async function (code, name) {
 };
 
 /* envia o estado do jogador local */
-Net.send = function (d) { if (Net.role) pub({ t: 's', d: d }); };
+Net.off = 0; Net.offSet = false;
+Net.now = () => Date.now() + (Net.role === 'guest' ? Net.off : 0);   // relógio comum da sala = relógio do anfitrião
+Net.send = function (d) { if (Net.role) { d.ct = Date.now(); pub({ t: 's', d: d }); } };
 /* mensagem de evento (inscrição no torneio etc.) */
 Net.sendX = function (d) { if (Net.role) pub({ t: 'x', d: d }); };
 

@@ -33,7 +33,7 @@ function persist() {
   try { localStorage.setItem(SAVE, JSON.stringify({ name: G.name, skin: G.skin, shorts: G.shorts, lv: G.lv, w: G.w, money: G.money, map: G.map, unlocked: G.unlocked, aura: G.aura, stamMax: G.stamMax, inv: G.inv, buffs: G.buffs, rebirths: G.rebirths, unl: G.unl, trainers: G.trainers, miss: G.miss })); } catch (e) { }
 }
 const maxL = () => 100;
-const need = L => Math.round(30 * Math.pow(1.055, L - 1) * (1 + (L - 1) / 15));
+const need = L => Math.round(30 * Math.pow(1.07, L - 1) * (1 + (L - 1) / 12));
 const isOn = k => CORE.includes(k) || EXTRA.includes(k) || !!G.unl[k];
 const ACTK = () => KEYS.filter(isOn);
 function mval(k) { if (!isOn(k)) return 0; const s = G.lv[k]; if (s.L >= maxL(k)) return 1; return clamp(((s.L - 1) + s.xp / need(s.L)) / (maxL(k) - 1), 0, 1); }
@@ -549,99 +549,110 @@ function updatePlayer(dt, time) {
   P.stam = clamp(P.stam, 0, mst);
 }
 
-/* ---------- NPCs ---------- */
-const NPC_NAMES = ['Bloco_Maromba', 'LuizGym99', 'Noob_do_Treino', 'Sarah_Fit', 'Tiozao_Halter', 'MegaBulk_X', 'Pri_Muscle'];
+/* ---------- NPCs (bots da academia) ----------
+   Totalmente determinísticos: posição, treino, força e aparência saem da semente (academia + bot + janela de 80 s) e do
+   relógio comum da sala. Assim TODOS os jogadores online veem o mesmo bot, no mesmo lugar, no mesmo equipamento. */
+const NPC_NAMES = ['Bloco_Maromba', 'LuizGym99', 'Noob_do_Treino', 'Sarah_Fit', 'Tiozao_Halter'];
+const NPC_SLOT = 80;
+const hashS = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
+const roomNow = () => Net.now() / 1000;
 const npcs = [];
 function makeNpc(i) {
-  const m = {}; const lvl = rnd(.05, .95);
-  MUS.forEach(k => { m[k] = clamp(lvl + rnd(-.25, .25), 0, 1); });
-  if (i === 2) MUS.forEach(k => m[k] = 0);
-  if (i === 5) MUS.forEach(k => m[k] = clamp(.8 + rnd(-.1, .2), 0, 1));
-  const c = new Rg.Char({ skin: SKINS[(Math.random() * SKINS.length) | 0], shorts: SHORTS[(Math.random() * SHORTS.length) | 0], hair: HAIRS[(Math.random() * HAIRS.length) | 0], m });
+  const r = Extras.mulberry(hashS('npc' + i));
+  const c = new Rg.Char({ skin: SKINS[(r() * SKINS.length) | 0], shorts: SHORTS[(r() * SHORTS.length) | 0], hair: HAIRS[(r() * HAIRS.length) | 0], m: {} });
   scene.add(c.root);
-  const n = { c, name: NPC_NAMES[i % NPC_NAMES.length], pos: V(rnd(-10, 10), 0, rnd(10, 20)), yaw: rnd(0, 6), state: 'idle', timer: rnd(.5, 3), walkT: rnd(0, 6), st: null, path: [], label: makeLabel(NPC_NAMES[i % NPC_NAMES.length], '#cfe6ff'), speakT: 0 };
-  n.evict = () => { npcLeave(n, true); n.label.userData.set('Pode usar!', '#9dff9d'); n.speakT = 2.5; };
-    n.aura = null; const tr = Math.floor(rnd(0, 4.2)); if (tr > 0) { n.aura = new Aura(tr, .7); scene.add(n.aura.group); }
+  const n = { i, c, name: NPC_NAMES[i], pos: V(0, 0, 14), yaw: 0, walkT: 0, st: null, plan: null, planKey: '', label: makeLabel(NPC_NAMES[i], '#cfe6ff'), speakT: 0, aura: null, snap: null, mode: 'free', snapT: -1 };
+  n.evict = () => { npcDetach(n); n.blockSlot = n.planKey; n.label.userData.set('Pode usar!', '#9dff9d'); n.speakT = 2.5; };
   npcs.push(n);
 }
-function npcPickStation(n) {
-  const free = stations.filter(s => s.kind !== 'water' && !s.occ);
-  if (!free.length) return null;
-  return free[(Math.random() * free.length) | 0];
+/* aparência dependente da academia: força e aura */
+function npcSetup() {
+  npcs.forEach(n => {
+    npcDetach(n);
+    const r = Extras.mulberry(hashS(G.map + 'f' + n.i)), idx = curIdx();
+    const lvl = n.i === 2 ? 0 : clamp(.08 + idx * .07 + r() * .45, 0, 1);
+    const m = {}; MUS.forEach(k => { m[k] = n.i === 2 ? 0 : clamp(lvl + (r() - .5) * .3, 0, 1); });
+    n.c.setMuscles(m);
+    if (n.aura) { n.aura.dispose(); n.aura = null; }
+    const tr = Math.min(AU.length - 1, Math.floor(r() * (1.5 + idx * .5)));
+    if (tr > 0) { n.aura = new Aura(tr, .7); scene.add(n.aura.group); }
+    n.planKey = ''; n.plan = null; n.blockSlot = '';
+  });
 }
-function npcLeave(n, instant) {
+function npcDetach(n) {
   const st = n.st; if (!st) return;
-  const c = n.c;
-  c.root.updateMatrixWorld(true);
-  scene.attach(c.root);
-  n.snap = c.snapshot();
-  st.leave(c); st.occ = null;
-  n.pos.copy(st.useW); n.yaw = st.yaw; n.st = null;
-  n.state = instant ? 'idle' : 'exit'; n.t = 0; n.timer = rnd(2, 6);
+  const c = n.c; c.root.updateMatrixWorld(true);
+  scene.attach(c.root); n.snap = c.snapshot();
+  st.leave(c); if (st.occ === n) st.occ = null;
+  n.st = null; n.mode = 'free'; n.exitT = 0;
   c.setFace('smile');
-  if (instant) { poseFree(c, n.pos, n.yaw, 0, 0, 0, false, 0); }
 }
-function npcWalk(n, dt, speed) {
-  const tgt = n.path[0];
-  const dx = tgt.x - n.pos.x, dz = tgt.z - n.pos.z, d = Math.hypot(dx, dz);
-  if (d < .4) { n.path.shift(); return n.path.length === 0; }
-  n.pos.x += dx / d * speed * dt; n.pos.z += dz / d * speed * dt;
-  n.yaw += angDiff(n.yaw, Math.atan2(dx, dz)) * (1 - Math.exp(-10 * dt));
-  n.walkT += dt * 9;
-  poseFree(n.c, n.pos, n.yaw, 0, n.walkT, 1, false, 0);
-  return false;
+const NPC_CAND = () => stations.filter(s => s.kind !== 'water' && s.useW);
+function npcPlan(n, slot) {
+  const r = Extras.mulberry(hashS(G.map + 'p' + n.i + ':' + slot));
+  const home = V(-9 + ((n.i * 4.7 + hashS(G.map + n.i) % 7) % 18), 0, 5 + (n.i * 3.3 + hashS(G.map + 'z' + n.i) % 5) % 12);
+  const cand = NPC_CAND().filter((s, j) => j % npcs.length === n.i);
+  let st = cand.length && r() > .12 ? cand[(r() * cand.length) | 0] : null;
+  const tIdle = 2 + r() * 8, life = 20 + r() * 20;
+  const hub = V(-8 + r() * 16, 0, r() * 12);
+  let pts = [home], len = 0;
+  if (st) pts = [home, hub, st.useW.clone()];
+  const seg = []; for (let k = 1; k < pts.length; k++) { const d = Math.hypot(pts[k].x - pts[k - 1].x, pts[k].z - pts[k - 1].z); seg.push(d); len += d; }
+  const w = st && st.wtype !== 'none' ? clamp(Math.round((st.wmin + (Math.max(st.wmin, Math.min(st.wmax, st.cap0 + st.capPer * (1 + r() * 13))) - st.wmin) * (.3 + r() * .4)) / st.wstep) * st.wstep, st.wmin, st.wmax) : 0;
+  return { st, tIdle, life, pts, seg, len, walk: len / 9, w, home };
+}
+function npcAlong(p, d, back) {
+  const pts = back ? p.pts.slice().reverse() : p.pts, seg = back ? p.seg.slice().reverse() : p.seg;
+  for (let k = 0; k < seg.length; k++) {
+    if (d <= seg[k] || k === seg.length - 1) { const f = seg[k] > 0 ? Math.min(1, d / seg[k]) : 1; return { x: pts[k].x + (pts[k + 1].x - pts[k].x) * f, z: pts[k].z + (pts[k + 1].z - pts[k].z) * f, yaw: Math.atan2(pts[k + 1].x - pts[k].x, pts[k + 1].z - pts[k].z), mv: f < 1 }; }
+  }
+  return { x: pts[0].x, z: pts[0].z, yaw: 0, mv: false };
 }
 function updateNpc(n, dt, time) {
   const c = n.c;
   n.speakT -= dt; if (n.speakT < 0 && n.label.userData.txt !== n.name) { n.label.userData.set(n.name, '#cfe6ff'); n.label.userData.txt = n.name; }
-  if (n.state === 'idle') {
-    poseFree(c, n.pos, n.yaw, 0, 0, 0, false, time + n.walkT);
-    n.timer -= dt;
-    if (n.timer <= 0) {
-      const st = npcPickStation(n);
-      if (!st) { n.timer = 3; return; }
-      st.occ = n; n.st = st; n.state = 'goto';
-      const hub = V(rnd(-8, 8), 0, rnd(0, 12));
-      n.path = [hub, st.useW.clone()];
-      n.w = null;
-    }
-  } else if (n.state === 'goto') {
-    if (npcWalk(n, dt, 9)) {
-      const st = n.st;
+  const T0 = roomNow() + n.i * 17.3, slot = Math.floor(T0 / NPC_SLOT), u = T0 - slot * NPC_SLOT, key = G.map + slot;
+  if (n.planKey !== key) { npcDetach(n); n.plan = npcPlan(n, slot); n.planKey = key; }
+  const p = n.plan, st = p.st;
+  const tEnter = p.tIdle + p.walk, tTrain = tEnter + .55, tExit = tTrain + p.life, tBack = tExit + .5, tEnd = tBack + p.walk;
+  const blocked = st && (n.blockSlot === key || (st.occ && st.occ !== n));
+  const inStn = st && u >= tEnter && u < tExit && !blocked;
+  if (!inStn && n.st) npcDetach(n);
+  if (inStn) {
+    if (!n.st) {
       c.root.updateMatrixWorld(true);
+      poseFree(c, st.useW, st.yaw, 0, 0, 0, false, 0);
       st.group.attach(c.root); n.snap = c.snapshot();
-      if (st.wtype !== 'none' && st.wtype !== 'plate' || st.wtype === 'plate') {
-        const hi = Math.min(st.wmax, st.cap0 + st.capPer * rnd(1, 14));
-        n.w = st.wtype === 'none' ? 0 : clamp(Math.round(rnd(st.wmin, Math.max(st.wmin, hi * .7)) / st.wstep) * st.wstep, st.wmin, st.wmax);
-        st.setWeight(n.w);
-      }
-      n.state = 'enter'; n.t = 0; n.reps = 0; n.life = rnd(20, 40); n.restT = 0; n.rp = 0;
+      st.occ = n; n.st = st; if (st.wtype !== 'none') st.setWeight(p.w);
     }
-  } else if (n.state === 'enter') {
-    n.t += dt; n.st.pose(c, 0, dt); c.blendFrom(n.snap, ease(n.t / .55));
-    if (n.t >= .55) n.state = 'train';
-  } else if (n.state === 'train') {
-    const st = n.st; n.life -= dt;
-    if (st.continuous) { n.rp += dt; st.pose(c, n.rp, dt); c.setFace('smile'); }
+    const tt = u - tTrain;
+    if (tt < 0) { st.pose(c, 0, dt); c.blendFrom(n.snap, ease((u - tEnter) / .55)); }
+    else if (st.continuous) { st.pose(c, tt, dt); c.setFace('smile'); }
     else {
-      if (n.restT > 0) { n.restT -= dt; st.pose(c, 0, dt); c.setFace('tired'); }
-      else {
-        n.rp += dt / 2.3;
-        const e = .5 - .5 * Math.cos(Math.PI * 2 * Math.min(1, n.rp));
-        st.pose(c, e, dt); c.setFace('effort');
-        if (n.rp >= 1) { n.rp = 0; n.reps++; if (n.reps % 8 === 0) n.restT = rnd(3, 6); }
-      }
+      const cyc = tt % 22.4;
+      if (cyc >= 18.4) { st.pose(c, 0, dt); c.setFace('tired'); }
+      else { const e = .5 - .5 * Math.cos(Math.PI * 2 * ((cyc % 2.3) / 2.3)); st.pose(c, e, dt); c.setFace('effort'); }
     }
-    if (n.life <= 0) npcLeave(n, false);
-  } else if (n.state === 'exit') {
-    n.t += dt;
-    poseFree(c, n.pos, n.yaw, 0, 0, 0, false, 0);
-    c.blendFrom(n.snap, 1 - ease(n.t / .5));
-    if (n.t >= .5) { n.state = 'idle'; }
+    return;
   }
+  // fora do equipamento: andando, parado em casa ou de pé ao lado do equipamento (quando ocupado)
+  let x, z, yaw, mv = false;
+  if (!st || u < p.tIdle || u >= tEnd) { x = p.home.x; z = p.home.z; yaw = n.yaw; }
+  else if (u < tEnter) { const a = npcAlong(p, (u - p.tIdle) * 9, false); x = a.x; z = a.z; yaw = a.yaw; mv = a.mv; }
+  else if (u < tExit) { x = st.useW.x + Math.cos(st.yaw) * 1.8; z = st.useW.z - Math.sin(st.yaw) * 1.8; yaw = st.yaw + 2.4; }
+  else if (u < tBack) { x = st.useW.x; z = st.useW.z; yaw = st.yaw; }
+  else { const a = npcAlong(p, (u - tBack) * 9, true); x = a.x; z = a.z; yaw = a.yaw; mv = a.mv; }
+  const dn = Math.hypot(x - n.pos.x, z - n.pos.z);
+  if (dn > 4) n.pos.set(x, 0, z); else { n.pos.x += (x - n.pos.x) * Math.min(1, dt * 14); n.pos.z += (z - n.pos.z) * Math.min(1, dt * 14); }
+  n.yaw += angDiff(n.yaw, yaw) * Math.min(1, dt * 10);
+  if (mv) n.walkT += dt * 9;
+  poseFree(c, n.pos, n.yaw, 0, n.walkT, mv ? 1 : 0, false, time + n.i * 3.1);
+  c.setFace('smile');
+  if (u >= tExit && u < tBack && n.snap) c.blendFrom(n.snap, 1 - ease((u - tExit) / .5));
 }
 for (let i = 0; i < 5; i++) makeNpc(i);
-npcs.forEach((n, i) => { poseFree(n.c, n.pos, n.yaw, 0, 0, 0, false, 0); });
+
+
 
 
 /* ---------- painel de anatomia (qual músculo está sendo treinado) ---------- */
@@ -854,7 +865,7 @@ function loadMap(id, travel) {
   if (world) {
     if (P.state === 'ex') stopEx();
     Tourney.reset(); P.state = 'free'; closeTrn(); $('tourBar').classList.add('hidden'); cam.focus = null;
-    npcs.forEach(n => { if (n.st) { scene.add(n.c.root); n.st.occ = null; n.st = null; } n.state = 'idle'; n.timer = rnd(1, 4); n.pos.set(rnd(-10, 10), 0, rnd(10, 20)); poseFree(n.c, n.pos, n.yaw, 0, 0, 0, false, 0); });
+    npcs.forEach(n => npcDetach(n));
     Net.clearOcc();
     scene.remove(world.root); disposeTree(world.root);
     scene.remove(stations.root); disposeTree(stations.root);
@@ -873,7 +884,7 @@ function loadMap(id, travel) {
     const A = AU[p.tier];
     const lb = track(makeLabel(A.name + '  $' + A.cost, A.color)); lb.position.set(p.x, 4.9, p.z); lb.scale.set(4.2, .8, 1);
   });
-  placeTrainers();
+  placeTrainers(); npcSetup();
   stations.forEach(st => { if (st.lockKey) { const lb = track(makeLabel('🔒 ' + NAME(st.lockKey), '#ffcc66')); lb.position.set(st.group.position.x, 7.4, st.group.position.z); lb.scale.set(3, .56, 1); lb.userData.lock = st; } });
   if (travel) { P.pos.set(world.bus.use[0] + 3, 0, world.bus.use[1] - 1); P.yaw = Math.PI; }
   else if (!G.started) { P.pos.set(0, 0, 17); P.yaw = Math.PI; }
@@ -1006,7 +1017,8 @@ function updateRemotes(dt, time) {
     if (r.tier !== d.a) { if (r.aura) r.aura.dispose(); r.aura = null; r.tier = d.a; if (d.a) { r.aura = new Aura(d.a, .7); scene.add(r.aura.group); } }
     const k = 1 - Math.exp(-12 * dt);
     const st = d.s ? stations.find(q => q.id === d.s) : null;
-    if (st && st.occ && st.occ !== r) { relRemote(r); }
+    if (st && st.occ && st.occ !== r && st.occ.evict) st.occ.evict();      // jogador real tem prioridade sobre o bot
+    else if (st && st.occ && st.occ !== r) { relRemote(r); }
     if (st && (!st.occ || st.occ === r)) {
       if (r.st !== st) { relRemote(r); r.st = st; st.occ = r; st.group.add(c.root); }
       if (r.w !== d.w) { r.w = d.w; st.setWeight(d.w); }
@@ -1014,8 +1026,10 @@ function updateRemotes(dt, time) {
       r.pos.copy(st.useW);
     } else {
       relRemote(r);
-      r.pos.x += (d.x - r.pos.x) * k; r.pos.z += (d.z - r.pos.z) * k; r.yaw += angDiff(r.yaw, d.yaw) * k;
-      const moving = Math.hypot(d.x - r.pos.x, d.z - r.pos.z) > .15 || d.amp > .3;
+      const lead = Math.min(r.tt, .35), tx = d.x + (d.vx || 0) * lead, tz = d.z + (d.vz || 0) * lead;   // prevê o movimento entre pacotes
+      if (Math.hypot(tx - r.pos.x, tz - r.pos.z) > 6) { r.pos.x = tx; r.pos.z = tz; }
+      r.pos.x += (tx - r.pos.x) * k; r.pos.z += (tz - r.pos.z) * k; r.yaw += angDiff(r.yaw, d.yaw) * k;
+      const moving = Math.hypot(d.x - r.pos.x, d.z - r.pos.z) > .15 || d.amp > .3 || Math.hypot(d.vx || 0, d.vz || 0) > .5;
       r.amp += ((moving ? 1 : 0) - r.amp) * k;
       if (moving) r.walkT += dt * (d.run ? 14 : 10.5);
       c.sz = d.sz || 1; poseFree(c, r.pos, r.yaw, 0, r.walkT, r.amp, !!d.run, time);
@@ -1026,12 +1040,14 @@ function updateRemotes(dt, time) {
     if (r.aura) { const rp = c.root.getWorldPosition(new T.Vector3()); r.aura.group.position.set(rp.x, 0, rp.z); r.aura.update(dt); }
   }
 }
-let netT = 0, netM = 0;
+let netT = 0, netM = 0, netPrev = null;
 function netTick(dt) {
   if (!Net.role) return;
-  netT += dt; if (netT < .1) return; netT = 0;
+  netT += dt; if (netT < .08) return; netT = 0;
   const rp = P.char.root.getWorldPosition(new T.Vector3());
   const d = { name: G.name, skin: G.skin, shorts: G.shorts, map: curMap.id, x: rp.x, z: rp.z, yaw: P.yaw, amp: P.amp, run: !!(keys.ShiftLeft || keys.ShiftRight), a: G.aura, sz: +sizeOf().toFixed(3), tr: P.state === 'tour' ? 1 : 0 };
+  if (netPrev) { const dtp = Math.max(.05, (performance.now() - netPrev.t) / 1000); d.vx = +((rp.x - netPrev.x) / dtp).toFixed(2); d.vz = +((rp.z - netPrev.z) / dtp).toFixed(2); } else { d.vx = 0; d.vz = 0; }
+  netPrev = { x: rp.x, z: rp.z, t: performance.now() };
   if (P.state === 'ex' && P.st) { d.s = P.st.id; d.e = +(P.eNow || 0).toFixed(3); d.w = P.w; }
   netM -= .1; if (netM <= 0) { netM = 3; d.m = MUS.map(k => +mval(k).toFixed(3)); }
   Net.send(d);

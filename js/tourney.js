@@ -24,7 +24,7 @@ const Tn = { ev: null };
 let C = null, arena = null;
 const _v = new T.Vector3();
 const hash = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
-const nowMs = () => (Tn.dbgNow ? Tn.dbgNow() : Date.now());
+const nowMs = () => (Tn.dbgNow ? Tn.dbgNow() : (window.Net ? Net.now() : Date.now()));
 const myId = () => (C && C.uid()) || 'eu';
 const snapW = (st, v) => clamp(Math.round(v / st.wstep) * st.wstep, st.wmin, st.wmax);
 const unitTxt = st => st.unit + (st.wtype === 'dumbbell' ? ' (cada)' : '');

@@ -381,6 +381,97 @@ function stPanturrilha() {
   return st;
 }
 
+/* ===== ENCOLHIMENTO (trapézio) ===== */
+function stEncolhimento() {
+  const st = base('encolhimento', 'Encolhimento (trapézio)', {
+    shares: { trapezio: 1, ombros: .25, antebraco: .3 }, wtype: 'dumbbell', wmin: 4, wmax: 120, wstep: 2, wdef: 10,
+    cap0: 14, capPer: 3.4, cost: 4, xp: 13, use: [0, 2.8], camDir: [.9, .5], camDist: 10,
+    colliders: [[-2.8, -2.2, 2.8, 1.2]]
+  });
+  const g = st.group;
+  bx(g, 7, .12, 5, 0x20242a, 0, .06, -.3);
+  bx(g, 3.4, .5, 2.2, 0x353a43, 0, .37, 0);
+  bx(g, 3.4, .05, .3, YEL, 0, .65, .95, 'basic');
+  bx(g, 6, .3, 1.2, FRAME, 0, 1.4, -2.2);
+  [1, -1].forEach(s => bx(g, .3, 1.4, .3, FRAME, s * 2.9, .7, -2.2));
+  [0, 1, 2, 3, 4].forEach(i => { const d = makeDumbbell(); d.setWeight(10 + i * 14); d.position.set(-2.2 + i * 1.1, 1.8, -2.2); g.add(d); });
+  const db = [makeDumbbell(), makeDumbbell()]; db.forEach(d => g.add(d));
+  st.setWeight = w => db.forEach(d => d.setWeight(Math.min(w, 140)));
+  st.pose = (c, e) => {
+    const d = c.dim;
+    c.resetLimbs();
+    c.place(0, .5 + 2.0, 0, 0, 0);
+    c.head.rotation.x = .08 * e;
+    [0, 1].forEach(i => { const s = i ? -1 : 1; c.reachLeg(i, V(s * (d.legPx + .12), .5, 0), V(0, 0, 1)); });
+    [0, 1].forEach(i => {
+      const sp = c.sh(i);
+      c.reachArm(i, V(sp.x + (i ? -.12 : .12), sp.y - 1.9 + .5 * e, sp.z + .05), V(0, 0, -1));
+      db[i].position.copy(c.hand(i));
+    });
+  };
+  st.leave = () => { db[0].position.set(-.9, .9, -1.4); db[1].position.set(.9, .9, -1.4); };
+  st.leave();
+  return st;
+}
+
+/* ===== BOM DIA (lombar, barra nas costas) ===== */
+function stBomDia() {
+  const st = base('bomdia', 'Bom dia (lombar)', {
+    shares: { lombar: 1, posterior: .45, costas: .25 }, wtype: 'plate', wmin: 20, wmax: 200, wstep: 5, wdef: 20,
+    cap0: 20, capPer: 5.2, cost: 5.5, xp: 13, use: [0, 3.2], camDir: [.9, .5], camDist: 11,
+    colliders: [[-4, -2.4, 4, 1.6]]
+  });
+  const g = st.group;
+  bx(g, 8.4, .14, 5.0, 0x20242a, 0, .07, -.2);
+  bx(g, 8.4, .02, .3, YEL, 0, .15, 1.9, 'basic');
+  [1, -1].forEach(s => { bx(g, .3, 3.6, .3, FRAME, s * 3.2, 1.8, -2.0); bx(g, .9, .2, .3, CHROME, s * 3.2, 3.2, -1.85, 'chrome'); });
+  bx(g, 6.9, .25, .3, FRAME, 0, 3.6, -2.0);
+  const bar = makeBarbell(6.2); g.add(bar);
+  st.setWeight = w => bar.setLoad(w);
+  st.pose = (c, e) => {
+    const d = c.dim;
+    c.resetLimbs();
+    c.place(0, .14 + 2.0, -.15 * e, 0, 0);
+    c.torso.rotation.x = lerp(.02, 1.2, e);
+    [0, 1].forEach(i => { const s = i ? -1 : 1; c.reachLeg(i, V(s * (d.legPx + .02), .14, -.1), V(s * .1, .3, 1)); });
+    [0, 1].forEach(i => { const s = i ? -1 : 1; c.reachArm(i, c.tpt(s * 1.55, 1.78, -.42), c.tdir(s * .2, -.6, -1)); });
+    bar.position.copy(c.hand(0)).add(c.hand(1)).multiplyScalar(.5);
+  };
+  st.leave = () => { bar.position.set(0, 3.3, -1.8); };
+  st.leave();
+  return st;
+}
+
+/* ===== FLEXÃO LATERAL (oblíquos) ===== */
+function stObliquo() {
+  const st = base('obliquo', 'Flexão lateral (oblíquos)', {
+    shares: { obliquos: 1, abdomen: .3, lombar: .15 }, wtype: 'dumbbell', wmin: 4, wmax: 100, wstep: 2, wdef: 8,
+    cap0: 10, capPer: 2.8, cost: 3.5, xp: 12, use: [0, 2.8], camDir: [.9, .55], camDist: 10,
+    colliders: [[-2.4, -1.8, 2.4, 1.6]]
+  });
+  const g = st.group;
+  bx(g, 6, .12, 5, 0x20242a, 0, .06, 0);
+  bx(g, 3.2, .35, 3.2, 0x8a3fb8, 0, .3, 0);
+  bx(g, 3.3, .05, .3, YEL, 0, .5, 1.5, 'basic');
+  cy(g, .5, .5, 0x34383f, 2.6, .4, -1.8, 'z');
+  const db = makeDumbbell(); g.add(db);
+  st.setWeight = w => db.setWeight(Math.min(w, 140));
+  st.pose = (c, e) => {
+    const d = c.dim;
+    c.resetLimbs();
+    c.place(0, .5 + 2.0, 0, 0, 0);
+    [0, 1].forEach(i => { const s = i ? -1 : 1; c.reachLeg(i, V(s * (d.legPx + .35), .5, 0), V(0, 0, 1)); });
+    c.torso.rotation.z = -.55 * e;
+    const sp = c.sh(0);
+    c.reachArm(0, c.tpt(1.35, 1.5 - 1.9, .08), c.tdir(.1, -1, 0));
+    c.reachArm(1, c.tpt(-.5, 2.05, 0), c.tdir(-1, 0, -.6));
+    db.position.copy(c.hand(0)); db.rotation.set(0, Math.PI / 2, 0);
+  };
+  st.leave = () => { db.position.set(2.2, .9, -.5); db.rotation.set(0, 0, 0); };
+  st.leave();
+  return st;
+}
+
 /* ===== ABDOMINAL ===== */
 function stAbdominal() {
   const st = base('abdominal', 'Abdominal no banco', {
@@ -755,8 +846,10 @@ function buildRoom(scene, th) {
 const WORLD = { w: 80, d: 56 };
 const FACT = {
   supino: stSupino, rosca: stRosca, triceps: stTriceps, barrafixa: stBarraFixa, agacho: stAgacho, panturrilha: stPanturrilha,
-  abdominal: stAbdominal, desenv: stDesenv, puxada: stPuxada, terra: stTerra, punho: stPunho, alonga: stAlongamento
+  abdominal: stAbdominal, desenv: stDesenv, puxada: stPuxada, terra: stTerra, punho: stPunho, alonga: stAlongamento,
+  encolhimento: stEncolhimento, bomdia: stBomDia, obliquo: stObliquo
 };
+const LOCK = { encolhimento: 'trapezio', bomdia: 'lombar', obliquo: 'obliquos', suspensao: 'porte' };
 function defaultExtra(st) {
   const t = { plate: [.45, .45], stack: [.3, .4], dumbbell: [.35, .4], none: [.3, .4], speed: [.1, .3] }[st.wtype] || [.3, .4];
   return { tendoes: t[0], articulacoes: t[1] };
@@ -767,7 +860,8 @@ const VAR = {
   terraSumo: { b: 'terra', name: 'Levantamento sumô', shares: { posterior: 1, quadriceps: .6, costas: .5 }, cap: 1.05, xp: 1.1 },
   roscaScott: { b: 'rosca', name: 'Rosca Scott', shares: { biceps: 1.15, antebraco: .25 }, cap: .85, xp: 1.15 },
   desenvArn: { b: 'desenv', name: 'Arnold press', shares: { ombros: 1, triceps: .35, costas: .1 }, cap: .95, xp: 1.1 },
-  remada: { b: 'puxada', name: 'Remada alta', shares: { costas: 1, biceps: .4, ombros: .3 }, cap: 1, xp: 1.1 }
+  remada: { b: 'puxada', name: 'Remada alta', shares: { costas: 1, biceps: .4, ombros: .3 }, cap: 1, xp: 1.1 },
+  suspensao: { b: 'barrafixa', name: 'Suspensão de crescimento', shares: { porte: 1 }, xp: 1.4 }
 };
 function makeStation(id, eq) {
   const v = VAR[id], bid = v ? v.b : id;
@@ -780,7 +874,9 @@ function makeStation(id, eq) {
     if (eq.xp) st.xp *= eq.xp;
     if (eq.cap && st.cap0) { st.cap0 *= eq.cap; st.capPer *= eq.cap; if (st.wtype !== 'speed' && st.wmax) st.wmax = Math.round(st.wmax * eq.cap / st.wstep) * st.wstep; }
   }
-  st.base = bid;
+  if (st.wtype !== 'speed' && st.wtype !== 'none' && st.wmax) st.wmax = Math.round(st.wmax * 2.4 / st.wstep) * st.wstep;
+  if (eq && eq.unl && st.wtype !== 'speed' && st.wtype !== 'none') st.wmax = 1e7;
+  st.base = bid; st.lockKey = LOCK[id] || LOCK[bid] || null;
   st.extra = st.extra || defaultExtra(st);
   return st;
 }
@@ -825,6 +921,26 @@ function buildSectors(scene, World, th) {
   return g;
 }
 
+
+/* ---------- centro de treinadores (canto da frente, à esquerda) ---------- */
+function buildTrainerCenter(root, World) {
+  const g = new T.Group(); root.add(g);
+  const X = -31, Z = 25.6;
+  bx(g, 9.4, 1.5, 2.2, FRAME, X, .75, Z);
+  bx(g, 9.6, .22, 2.5, YEL, X, 1.6, Z);
+  bx(g, .3, 6.2, .3, FRAME, X - 4.6, 3.1, Z + .6); bx(g, .3, 6.2, .3, FRAME, X + 4.6, 3.1, Z + .6);
+  const t = World.tex(1024, 220, (c, W, H) => {
+    const gr = c.createLinearGradient(0, 0, W, 0); gr.addColorStop(0, '#1f3f8f'); gr.addColorStop(1, '#2b6be0');
+    c.fillStyle = gr; c.fillRect(0, 0, W, H); c.strokeStyle = '#ffd23c'; c.lineWidth = 10; c.strokeRect(8, 8, W - 16, H - 16);
+    c.fillStyle = '#fff'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.font = '900 76px Arial Black, Arial'; c.fillText('CENTRO DE TREINADORES', W / 2, H * .4);
+    c.font = '700 40px Arial'; c.fillText('contrate até 3 para turbinar seu treino', W / 2, H * .75);
+  });
+  const sg = new T.Mesh(new T.PlaneGeometry(9.2, 2), new T.MeshBasicMaterial({ map: t, side: T.DoubleSide })); sg.position.set(X, 6, Z + .6); sg.rotation.y = Math.PI; g.add(sg);
+  World.addRect(X - 4.8, Z - 1.2, X + 4.8, Z + 1.2);
+  return { use: [X, Z - 3.4], pos: [X, Z], spots: [[X - 3.2, Z - 1.9], [X, Z - 1.9], [X + 3.2, Z - 1.9]], group: g };
+}
+
 const XL = { supino: -35.4, agacho: -35.8, terra: -37, rosca: -37.2 };
 const ZB = { desenv: -25.4, punho: -25, triceps: -23.8, puxada: -23.6, barrafixa: -25.2, alonga: -24 };
 function buildGym(scene, World, th) {
@@ -861,11 +977,13 @@ function buildGym(scene, World, th) {
   E.B.forEach((id, i) => { if (id) { const st = mk(id); const x = [-30, -21, -8.5, -1, 7, 21, 30][i]; uniq(st); put(st, x, ZB[st.base] || -24.5, 0); } });
   E.M.forEach((id, i) => { if (id) put(mk(id), [-7, 7.5][i], -6, 0); });
   E.R.forEach((id, i) => { if (id) { const st = mk(id); uniq(st); put(st, 36.6, [-20, -12, -4, 4][i], -PI2); } });
+  (E.F || []).forEach((id, i) => { if (id) put(mk(id), [-22, -12.5, 14, 23][i], 20.5, Math.PI); });
   put(stAgua(), 38.3, 17, -PI2);
+  list.trainer = buildTrainerCenter(root, World);
   root.updateMatrixWorld(true);
   list.root = root;
   return list;
 }
 
-window.Gym = { buildGym, makeStation, WORLD, ease, VAR };
+window.Gym = { buildGym, makeStation, WORLD, ease, VAR, LOCK };
 })();

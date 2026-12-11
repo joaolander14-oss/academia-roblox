@@ -20,19 +20,31 @@ const AU = DATA.AURAS, IT = DATA.ITEMS;
 let sv = {};
 try { sv = JSON.parse(localStorage.getItem(SAVE)) || {}; } catch (e) { }
 const EXTRA = ['tendoes', 'articulacoes'];
-const KEYS = [...MUS, ...EXTRA];
-const NAME = k => k === 'tendoes' ? 'Tendões' : k === 'articulacoes' ? 'Articulações' : MN[k];
+const CORE = MUS.slice(0, 10);                       // músculos sempre liberados; os outros vêm das missões
+const KEYS = [...MUS, 'porte', ...EXTRA];
+const NAME = k => k === 'tendoes' ? 'Tendões' : k === 'articulacoes' ? 'Articulações' : k === 'porte' ? 'Porte (tamanho)' : MN[k];
 const G = {
   name: sv.name || 'Bloquinho', skin: sv.skin || SKINS[0], shorts: sv.shorts || SHORTS[0], lv: {}, w: sv.w || {}, started: false,
-  map: sv.map || 'bairro', unlocked: sv.unlocked || 0, money: sv.money !== undefined ? sv.money : 200, aura: sv.aura || 0, stamMax: sv.stamMax || 100, inv: sv.inv || {}, buffs: sv.buffs || {}, rebirths: sv.rebirths || 0
+  map: sv.map || 'bairro', unlocked: sv.unlocked || 0, money: sv.money !== undefined ? sv.money : 200, aura: sv.aura || 0, stamMax: sv.stamMax || 100, inv: sv.inv || {}, buffs: sv.buffs || {}, rebirths: sv.rebirths || 0,
+  unl: sv.unl || {}, trainers: sv.trainers || {}, miss: sv.miss || { list: [], done: 0 }
 };
 KEYS.forEach(k => { const s = sv.lv && sv.lv[k]; G.lv[k] = { L: s ? s.L : 1, xp: s ? s.xp : 0 }; });
 function persist() {
-  try { localStorage.setItem(SAVE, JSON.stringify({ name: G.name, skin: G.skin, shorts: G.shorts, lv: G.lv, w: G.w, money: G.money, map: G.map, unlocked: G.unlocked, aura: G.aura, stamMax: G.stamMax, inv: G.inv, buffs: G.buffs, rebirths: G.rebirths })); } catch (e) { }
+  try { localStorage.setItem(SAVE, JSON.stringify({ name: G.name, skin: G.skin, shorts: G.shorts, lv: G.lv, w: G.w, money: G.money, map: G.map, unlocked: G.unlocked, aura: G.aura, stamMax: G.stamMax, inv: G.inv, buffs: G.buffs, rebirths: G.rebirths, unl: G.unl, trainers: G.trainers, miss: G.miss })); } catch (e) { }
 }
-const maxL = () => 25;
-const need = L => Math.round(30 * Math.pow(1.13, L - 1));
-function mval(k) { const s = G.lv[k]; if (s.L >= maxL(k)) return 1; return clamp(((s.L - 1) + s.xp / need(s.L)) / (maxL(k) - 1), 0, 1); }
+const maxL = () => 100;
+const need = L => Math.round(30 * Math.pow(1.045, L - 1));
+const isOn = k => CORE.includes(k) || EXTRA.includes(k) || !!G.unl[k];
+const ACTK = () => KEYS.filter(isOn);
+function mval(k) { if (!isOn(k)) return 0; const s = G.lv[k]; if (s.L >= maxL(k)) return 1; return clamp(((s.L - 1) + s.xp / need(s.L)) / (maxL(k) - 1), 0, 1); }
+const curIdx = () => Math.max(0, MAPS.findIndex(m => m.id === G.map));
+const mapOf = () => MAPS[curIdx()];
+function trainerBoost(k) {
+  let m = 1; const ids = G.trainers[G.map] || [];
+  Extras.trainerPool(curIdx()).forEach(t => { if (ids.includes(t.id) && t.keys.includes(k)) m *= t.boost; });
+  return m;
+}
+const sizeOf = () => 1 + .4 * (G.lv.porte.L - 1 + G.lv.porte.xp / need(G.lv.porte.L)) / 99 * (G.unl.porte ? 1 : 0);
 const maxStam = () => G.stamMax;
 const auraMult = () => AU[G.aura].mult;
 function buff(f) {
@@ -41,16 +53,19 @@ function buff(f) {
   return m;
 }
 const tjFrac = () => (mval('tendoes') + mval('articulacoes')) / 2;
-const avgFrac = () => MUS.reduce((a, k) => a + mval(k), 0) / MUS.length;
+const actM = () => MUS.filter(isOn);
+const avgFrac = () => actM().reduce((a, k) => a + mval(k), 0) / actM().length;
 function gainXP(k, amt, raw) {
+  if (!isOn(k)) return;
   const s = G.lv[k]; if (s.L >= maxL(k)) return;
-  if (!raw) { amt *= auraMult() * buff('xp'); if (EXTRA.includes(k)) amt *= buff('tj'); }
+  if (!raw) { amt *= auraMult() * buff('xp') * trainerBoost(k) * (P.combo ? P.combo.lvl : 1); if (EXTRA.includes(k)) amt *= buff('tj'); }
   s.xp += amt; let up = false;
   while (s.xp >= need(s.L) && s.L < maxL(k)) { s.xp -= need(s.L); s.L++; up = true; }
   if (s.L >= maxL(k)) s.xp = 0;
-  if (up) toast(NAME(k) + ' nível ' + s.L + '!');
+  if (up) { toast(NAME(k) + ' nível ' + s.L + '!'); mEvent('lvl', k); if (k === 'porte') applySize(); }
 }
 function bodyMap() { const m = {}; MUS.forEach(k => m[k] = mval(k)); return m; }
+function applySize() { P.char.sz = sizeOf(); }
 
 /* ---------- cena ---------- */
 const renderer = new T.WebGLRenderer({ antialias: true });
@@ -101,7 +116,7 @@ const P = {
   char: new Rg.Char({ skin: G.skin, shorts: G.shorts, hair: HAIRS[0], m: bodyMap() }),
   pos: V(0, 0, 17), yaw: Math.PI, aura: null, vy: 0, y: 0, ground: true, walkT: 0, amp: 0,
   state: 'free', st: null, rep: null, reps: 0, t: 0, snap: null, w: 0, cont: false, ct: 0,
-  stam: 100, flexK: 0, drink: 0, drinkCd: 0, tired: false, repPeak: false, setTime: 0
+  stam: 100, flexK: 0, drink: 0, drinkCd: 0, tired: false, repPeak: false, setTime: 0, combo: { n: 0, lvl: 1, t: 0 }
 };
 scene.add(P.char.root);
 P.stam = maxStam();
@@ -123,13 +138,14 @@ window.addEventListener('keydown', e => {
   if (e.repeat) return;
   keys[e.code] = true;
   if (!G.started) return;
-  if (modal) { if (e.code === 'Escape') { closeShop(); closeMaps(); Tourney.close(); } return; }
+  if (modal) { if (e.code === 'Escape') { closeShop(); closeMaps(); closeTrn(); Tourney.close(); } return; }
   if (P.state === 'tour') return;
   if (e.code === 'Space' && P.state === 'free') jumpReq = true;
   if (e.code === 'KeyE') interact();
   if (e.code.indexOf('Digit') === 0 && invList[+e.code[5] - 1]) useItem(invList[+e.code[5] - 1].id);
   if (e.code === 'Escape' && P.state === 'ex') stopEx();
   if (e.code === 'Tab') bodyPanel.classList.toggle('hidden');
+  if (e.code === 'KeyM') { G.mhide = !G.mhide; renderMissions(); }
   if (e.code === 'KeyF' && P.state === 'free') { cam.auto = { yaw: P.yaw, pitch: .25, dist: 9, t: 1.2 }; }
   if (P.state === 'ex') {
     if (['ArrowUp', 'ArrowRight', 'Equal', 'NumpadAdd', 'BracketRight'].includes(e.code)) adjW(1);
@@ -166,6 +182,7 @@ const bodyRows = {};
 function refreshBody() {
   KEYS.forEach(k => {
     const s = G.lv[k], r = bodyRows[k];
+    r.row.style.display = isOn(k) ? '' : 'none';
     r.lv.textContent = 'nív. ' + s.L + (s.L >= maxL(k) ? ' MAX' : '');
     r.bar.style.width = (s.L >= maxL(k) ? 100 : s.xp / need(s.L) * 100) + '%';
     const st = P.st;
@@ -174,7 +191,7 @@ function refreshBody() {
   $('moneyV').textContent = '$ ' + G.money;
   const A = AU[G.aura];
   $('aurName').textContent = A.name; $('aurName').style.color = A.color; $('aurMul').textContent = '×' + A.mult + ' treino';
-  const md = media(); $('mediaV').textContent = md.toFixed(1);
+  const md = media(); $('mediaV').textContent = md.toFixed(1); renderMissions();
   for (let i = G.unlocked + 1; i < MAPS.length; i++) if (md >= MAPS[i].need) { G.unlocked = i; toast('🚌 Nova academia liberada: ' + MAPS[i].name + '!'); persist(); }
 }
 function toast(msg) {
@@ -209,16 +226,16 @@ function popup(msg) {
 function capOf(st) {
   let s = 0, sh = 0;
   for (const k in st.shares) { s += st.shares[k] * (G.lv[k].L - 1); sh += st.shares[k]; }
-  const base = st.cap0 + st.capPer * (s / sh);
+  const base = st.cap0 + st.capPer * .42 * (s / sh);
   return base * (1 + .6 * tjFrac()) * buff('cap');   // tendões e articulações liberam mais carga
 }
 function speedCap() { return 7 + .03 * (G.stamMax - 100); }
 function ratioOf(st, w) {
   if (st.wtype === 'none') return st.ratioFixed;
   if (st.wtype === 'speed') return w / speedCap();
-  return Math.min(1.3, w / capOf(st));
+  return Math.min(curMap.unl ? 3 : 1.3, w / capOf(st));
 }
-const repCost = (st, ratio) => st.cost * (.55 + .9 * Math.min(ratio, 1.2)) * buff('cost') * (1 - .3 * mval('articulacoes'));
+const repCost = (st, ratio) => st.cost * (.55 + .9 * Math.min(ratio, curMap.unl ? 2.2 : 1.2)) * buff('cost') * (1 - .3 * mval('articulacoes'));
 
 /* ---------- colisão ---------- */
 function pushOut(p, r, rc) {
@@ -245,14 +262,17 @@ function collide(p, r, skip) {
 function poseFree(c, pos, yaw, y, t, amp, run, time) {
   c.resetLimbs();
   c.fk(t, amp, run, time);
+  const z = c.sz || 1;
   const bob = amp > .05 ? Math.abs(Math.sin(t)) * (run ? .16 : .08) * amp : 0;
-  c.root.position.set(pos.x, H0 + y + bob, pos.z);
+  c.root.scale.setScalar(z);
+  c.root.position.set(pos.x, (H0 + y + bob) * z, pos.z);
   c.root.rotation.set(0, yaw, 0);
   c.root.updateMatrixWorld(true);
 }
 function applyFlex(c, pos, yaw) {
   const d = c.dim;
-  const wo = (x, z) => V(pos.x + x * Math.cos(yaw) + z * Math.sin(yaw), 0, pos.z - x * Math.sin(yaw) + z * Math.cos(yaw));
+  const zs = c.sz || 1;
+  const wo = (x, z) => V(pos.x + (x * Math.cos(yaw) + z * Math.sin(yaw)) * zs, 0, pos.z + (-x * Math.sin(yaw) + z * Math.cos(yaw)) * zs);
   [0, 1].forEach(i => {
     const s = i ? -1 : 1;
     const p = wo(s * (d.legPx + .4), .05); c.reachLeg(i, p, V(Math.sin(yaw) * 0 + s * .3, .2, 1).applyAxisAngle(V(0, 1, 0), yaw));
@@ -271,6 +291,7 @@ function interact() {
   const sp = nearSpot();
   if (!sp) return;
   if (sp.type === 'bus') openMaps();
+  else if (sp.type === 'trn') openTrn();
   else if (sp.type === 'shop') openShop();
   else if (sp.type === 'arena') Tourney.open();
   else startEx(sp.st);
@@ -286,7 +307,8 @@ function nearStation() {
 function nearSpot() {
   const st = nearStation();
   if (st) return { type: 'st', st };
-  const sh = world.shop.use, ar = world.arena.desk, bu = world.bus.use;
+  const sh = world.shop.use, ar = world.arena.desk, bu = world.bus.use, tc = stations.trainer;
+  if (tc && Math.hypot(P.pos.x - tc.use[0], P.pos.z - tc.use[1]) < 4.2) return { type: 'trn' };
   if (Math.hypot(P.pos.x - bu[0], P.pos.z - bu[1]) < 4.2) return { type: 'bus' };
   if (Math.hypot(P.pos.x - sh[0], P.pos.z - sh[1]) < 4.2) return { type: 'shop' };
   if (Math.hypot(P.pos.x - ar[0], P.pos.z - ar[1]) < 4.2) return { type: 'arena' };
@@ -297,10 +319,13 @@ function startEx(st) {
     if (P.drinkCd > 0) { toast('Aguarde um pouco para beber de novo'); return; }
     P.drink = 2.2; P.drinkCd = 6; toast('Glub glub... 💧'); return;
   }
+  if (st.lockKey && !G.unl[st.lockKey]) { toast('🔒 Treino bloqueado — conclua missões (M) para liberar ' + NAME(st.lockKey)); return; }
   if (st.occ && st.occ.remote) { toast('Ocupado por ' + st.occ.name); return; }
   if (st.occ && st.occ !== P && st.occ.evict) st.occ.evict();
   st.occ = P; P.st = st; P.state = 'enter'; P.t = 0;
+  P.combo = { n: 0, lvl: 1, t: 0 };
   const c = P.char;
+  c.sz = sizeOf(); st.group.scale.setScalar(c.sz); st.group.updateMatrixWorld(true);
   c.root.updateMatrixWorld(true);
   st.group.attach(c.root);
   P.snap = c.snapshot();
@@ -314,14 +339,15 @@ function startEx(st) {
 function camFor(st) {
   const cd = V(st.camDir[0], 0, st.camDir[1]).normalize();
   const wx = cd.x * Math.cos(st.yaw) + cd.z * Math.sin(st.yaw), wz = -cd.x * Math.sin(st.yaw) + cd.z * Math.cos(st.yaw);
-  cam.auto = { yaw: Math.atan2(wx, wz), pitch: .3, dist: st.camDist, t: 1.4 };
+  cam.auto = { yaw: Math.atan2(wx, wz), pitch: .3, dist: st.camDist * (P.char.sz || 1), t: 1.4 };
 }
 function stopEx() {
   const st = P.st; if (!st) return;
   const c = P.char;
   c.root.updateMatrixWorld(true);
   scene.attach(c.root);
-  P.snap = c.snapshot();
+  st.group.scale.setScalar(1); st.group.updateMatrixWorld(true);
+  P.snap = c.snapshot(); P.combo = { n: 0, lvl: 1, t: 0 };
   st.leave(c); st.occ = null;
   P.pos.copy(st.useW); P.yaw = st.yaw; P.y = 0; P.vy = 0; P.ground = true;
   P.state = 'exit'; P.t = 0; P.rep = null;
@@ -330,32 +356,44 @@ function stopEx() {
 }
 function adjW(dir) {
   const st = P.st; if (!st || st.wtype === 'none') return;
-  P.w = clamp(Math.round((P.w + dir * st.wstep) / st.wstep) * st.wstep, st.wmin, st.wmax);
+  let step = st.wstep;
+  if (curMap.unl && st.wtype !== 'speed') step = Math.max(st.wstep, Math.pow(10, Math.floor(Math.log10(Math.max(P.w, 10))) - 1));
+  P.w = clamp(Math.round((P.w + dir * step) / st.wstep) * st.wstep, st.wmin, st.wmax);
   G.w[st.id] = P.w; st.setWeight(P.w); persist();
 }
+$('wIn').onchange = () => {
+  const st = P.st; if (!st || st.wtype === 'none' || st.wtype === 'speed') return;
+  const v = parseFloat($('wIn').value); if (!isFinite(v)) return;
+  P.w = clamp(Math.round(v / st.wstep) * st.wstep, st.wmin, st.wmax);
+  G.w[st.id] = P.w; st.setWeight(P.w); persist();
+};
 $('wMinus').onclick = () => adjW(-1);
 $('wPlus').onclick = () => adjW(1);
 
 function tryRep() {
   const st = P.st;
   const ratio = ratioOf(st, P.w);
-  if (st.wtype !== 'none' && st.wtype !== 'speed' && P.w > capOf(st) + .01) { if (!P.warnT || P.warnT <= 0) { toast('Peso pesado demais para você!'); P.warnT = 1.5; } return; }
+  if (!curMap.unl && st.wtype !== 'none' && st.wtype !== 'speed' && P.w > capOf(st) + .01) { if (!P.warnT || P.warnT <= 0) { toast('Peso pesado demais para você!'); P.warnT = 1.5; } return; }
   const cost = repCost(st, ratio);
   if (P.stam < cost) { if (!P.warnT || P.warnT <= 0) { toast('Sem fôlego! Descanse um pouco'); P.warnT = 1.5; } return; }
   const fat = 1 + (1 - P.stam / maxStam()) * .7;
   P.stam -= cost;
-  P.rep = { p: 0, dur: (1.25 + 1.1 * Math.min(ratio, 1.2)) * fat, ratio };
+  P.rep = { p: 0, dur: (1.25 + 1.1 * Math.min(ratio, curMap.unl ? 1.8 : 1.2)) * fat, ratio };
   P.char.setFace('effort');
 }
 function finishRep() {
   const st = P.st, r = P.rep;
   P.rep = null; P.reps++;
-  const amt = st.xp * (.35 + 1.1 * Math.min(r.ratio, 1.1));
+  const cb = P.combo; cb.n++; cb.t = 3.8;
+  const nl = cb.n >= 12 ? 3 : cb.n >= 5 ? 2 : 1;
+  if (nl > cb.lvl) { cb.lvl = nl; toast('🔥 COMBO ×' + nl + '!'); mEvent('combo', nl); }
+  const amt = st.xp * (.35 + 1.1 * Math.min(r.ratio, curMap.unl ? 2.4 : 1.1));
   const parts = [];
-  const mm = auraMult() * buff('xp');
-  for (const k in st.shares) { const a = amt * st.shares[k]; gainXP(k, a); parts.push(MN[k] + ' +' + (a * mm).toFixed(1)); }
+  const mm = auraMult() * buff('xp') * cb.lvl;
+  mEvent('reps', null, 1); for (const k in st.shares) if (st.shares[k] >= .4) mEvent('repsK', k, 1);
+  for (const k in st.shares) { const a = amt * st.shares[k]; gainXP(k, a); if (isOn(k)) parts.push(NAME(k) + ' +' + (a * mm * trainerBoost(k)).toFixed(1)); }
   if (st.extra) for (const k of EXTRA) gainXP(k, st.xp * st.extra[k] * (.3 + .9 * Math.min(r.ratio, 1.1)));
-  P.char.pumpUp(Object.keys(st.shares), .035);
+  P.char.pumpUp(Object.keys(st.shares).filter(k => MUS.includes(k)), .035);
   P.char.setMuscles(bodyMap());
   popup(parts.slice(0, 2).join('  '));
   refreshBody();
@@ -483,7 +521,7 @@ function updatePlayer(dt, time) {
       P.stam -= (.9 + 3.4 * Math.pow(ratio, 1.5)) * dt * buff('cost');
       const before = Math.floor(G.stamMax / 10);
       G.stamMax = Math.min(1000, G.stamMax + (.15 + .55 * Math.min(ratio, 1.2)) * auraMult() * buff('xp') * dt);
-      if (Math.floor(G.stamMax / 10) > before) { toast('Resistência máxima: ' + Math.floor(G.stamMax)); P.stam += 4; }
+      if (Math.floor(G.stamMax / 10) > before) { toast('Resistência máxima: ' + Math.floor(G.stamMax)); P.stam += 4; mEvent('stam'); }
       for (const k in st.shares) gainXP(k, ratio * st.shares[k] * .8 * dt);
       for (const k of EXTRA) gainXP(k, ratio * st.extra[k] * .8 * dt);
       st.pose(c, P.ct, dt); P.eNow = P.ct;
@@ -493,6 +531,7 @@ function updatePlayer(dt, time) {
       if (Math.floor(P.ct) % 3 === 0 && !P._rb) { P._rb = true; refreshBody(); } else if (Math.floor(P.ct) % 3 !== 0) P._rb = false;
     } else {
       if (kk.Space && !P.rep) tryRep();
+      if (!P.rep && P.combo.n > 0) { P.combo.t -= dt; if (P.combo.t <= 0) { P.combo.n = 0; P.combo.lvl = 1; } }
       let e = 0;
       if (P.rep) {
         P.rep.p += dt / P.rep.dur;
@@ -618,6 +657,7 @@ const ANAT = (function () {
     ci(-48, 84, 17, 'ombros') + ci(48, 84, 17, 'ombros') +
     '<rect class="mz" data-m="peito" x="-34" y="84" width="32" height="38" rx="12"/><rect class="mz" data-m="peito" x="2" y="84" width="32" height="38" rx="12"/>' +
     '<rect class="mz" data-m="abdomen" x="-22" y="126" width="44" height="72" rx="10"/>' +
+    el(-30, 160, 7, 24, 'obliquos', 6) + el(30, 160, 7, 24, 'obliquos', -6) +
     el(-64, 122, 11, 26, 'biceps', 8) + el(64, 122, 11, 26, 'biceps', -8) +
     el(-76, 176, 10, 28, 'antebraco', 8) + el(76, 176, 10, 28, 'antebraco', -8) +
     el(-20, 272, 18, 46, 'quadriceps') + el(20, 272, 18, 46, 'quadriceps') +
@@ -627,7 +667,9 @@ const ANAT = (function () {
     jt(-22, 320, 'articulacoes') + jt(22, 320, 'articulacoes') + jt(-23, 392, 'tendoes') + jt(23, 392, 'tendoes') + '</g>';
   const back = '<g transform="translate(330 0)">' +
     ci(-48, 84, 17, 'ombros') + ci(48, 84, 17, 'ombros') +
-    '<path class="mz" data-m="costas" d="M-38 82 L38 82 L24 176 L-24 176 Z"/>' +
+    '<path class="mz" data-m="costas" d="M-38 90 L38 90 L24 150 L-24 150 Z"/>' +
+    '<path class="mz" data-m="trapezio" d="M-12 62 L12 62 L38 88 L-38 88 Z"/>' +
+    el(0, 164, 20, 14, 'lombar') +
     el(-64, 122, 11, 26, 'triceps', 8) + el(64, 122, 11, 26, 'triceps', -8) +
     el(-76, 176, 10, 28, 'antebraco', 8) + el(76, 176, 10, 28, 'antebraco', -8) +
     el(-17, 214, 19, 20, 'posterior') + el(17, 214, 19, 20, 'posterior') + el(-20, 276, 16, 38, 'posterior') + el(20, 276, 16, 38, 'posterior') +
@@ -668,6 +710,89 @@ function updateAnat() {
   }).join('');
 }
 
+
+/* ---------- missões ---------- */
+function newMission() {
+  return Extras.mission({ idx: curIdx(), keys: ACTK().filter(k => MUS.includes(k)), L: k => G.lv[k].L, stamMax: G.stamMax, avoid: G.miss.list.map(m => m.kind) }, Math.random);
+}
+function ensureMissions() { while (G.miss.list.length < 3) G.miss.list.push(newMission()); }
+function mEvent(kind, key, n) {
+  const L = G.miss.list; let changed = false;
+  L.forEach(m => {
+    const old = m.prog;
+    if (kind === 'reps' && m.kind === 'reps') m.prog += n;
+    else if (kind === 'repsK' && m.kind === 'repsK' && m.key === key) m.prog += n;
+    else if (kind === 'lvl' && m.kind === 'lvl' && m.key === key) m.prog = G.lv[key].L;
+    else if (kind === 'combo' && ((m.kind === 'combo2' && key >= 2) || (m.kind === 'combo3' && key >= 3))) m.prog += 1;
+    else if (kind === 'tour' && m.kind === 'tour') m.prog = 1;
+    else if (kind === 'podium' && m.kind === 'podium') m.prog = 1;
+    else if (kind === 'earn' && m.kind === 'earn') m.prog += n;
+    else if (kind === 'stam' && m.kind === 'stam') m.prog = Math.floor(G.stamMax);
+    if (m.prog !== old) changed = true;
+  });
+  if (!changed) return;
+  const done = L.filter(m => m.prog >= m.target);
+  done.forEach(m => {
+    G.money += m.reward; G.miss.done++;
+    toast('✅ Missão cumprida! +$ ' + m.reward);
+    L.splice(L.indexOf(m), 1);
+    Extras.TIERS.forEach(t => { if (G.miss.done >= t.n && !G.unl[t.key]) { G.unl[t.key] = true; toast('🔓 Liberado: ' + t.txt); P.char.setMuscles(bodyMap()); } });
+  });
+  if (done.length) { ensureMissions(); persist(); }
+  renderMissions();
+}
+let missKey = '';
+function renderMissions() {
+  const el = $('missions'); if (!el) return;
+  ensureMissions();
+  const nxt = Extras.TIERS.find(t => !G.unl[t.key]);
+  const key = G.mhide + '|' + G.money + '|' + G.miss.done + '|' + G.miss.list.map(m => m.id + m.prog).join();
+  if (key === missKey) return; missKey = key;
+  if (G.mhide) { el.innerHTML = '<h3><span>📜 MISSÕES</span><small>M abrir</small></h3>'; el.onclick = () => { G.mhide = false; renderMissions(); }; return; }
+  el.onclick = null;
+  el.innerHTML = '<h3 id="mhh"><span>📜 MISSÕES (' + G.miss.done + ')</span><small>M fechar</small></h3>' + G.miss.list.map(m =>
+    '<div class="ms"><div class="t"><span>' + m.text + '</span><b>$' + m.reward + '</b></div><div class="mb"><div style="width:' + Math.min(100, (m.kind === 'lvl' || m.kind === 'stam' ? 0 : 0) + m.prog / m.target * 100) + '%"></div></div></div>').join('') +
+    (nxt ? '<div style="opacity:.7;margin-top:4px">Próximo desbloqueio: ' + Math.max(0, nxt.n - G.miss.done) + ' missão(ões) — ' + nxt.txt + '</div>' : '<div style="opacity:.7;margin-top:4px">Tudo desbloqueado!</div>');
+}
+
+/* ---------- centro de treinadores ---------- */
+function openTrn() { modal = true; $('trn').classList.remove('hidden'); renderTrn(); }
+function closeTrn() { if ($('trn').classList.contains('hidden')) return; $('trn').classList.add('hidden'); modal = false; }
+$('trnX').onclick = closeTrn;
+function renderTrn() {
+  const pool = Extras.trainerPool(curIdx()), ids = G.trainers[G.map] || [];
+  $('trnMoney').textContent = '$ ' + G.money;
+  $('trnBody').innerHTML = '<p style="font-size:13px;opacity:.85;margin-bottom:10px">Contrate até <b>3 treinadores</b> neste centro. Cada um multiplica o XP de suas especialidades enquanto você treina <b>nesta academia</b>. Contratados: <b>' + ids.length + ' / 3</b></p><div class="grid">' +
+    pool.map(t => {
+      const h = ids.includes(t.id);
+      return '<div class="card tcard' + (h ? ' hired' : '') + '"><h4>🧑‍🏫 ' + t.name + '</h4><div class="foc">Especialidade: ' + t.keys.map(NAME).join(' + ') + '</div><p>Treino <b style="color:#9dff9d">×' + t.boost + '</b> de XP nessa especialidade.</p><div class="pr"><span>' + (h ? 'contratado' : '$ ' + t.price) + '</span><button data-t="' + t.id + '"' + (!h && (G.money < t.price || ids.length >= 3) ? ' disabled' : '') + (h ? ' style="background:#d23b32"' : '') + '>' + (h ? 'Dispensar' : 'Contratar') + '</button></div></div>';
+    }).join('') + '</div>';
+  $('trnBody').querySelectorAll('[data-t]').forEach(b => b.onclick = () => {
+    const t = pool.find(x => x.id === b.dataset.t), L = G.trainers[G.map] = G.trainers[G.map] || [];
+    const i = L.indexOf(t.id);
+    if (i >= 0) L.splice(i, 1);
+    else if (L.length < 3 && G.money >= t.price) { G.money -= t.price; L.push(t.id); toast('🧑‍🏫 ' + t.name + ' contratado!'); }
+    refreshBody(); persist(); renderTrn(); placeTrainers();
+  });
+}
+let trainerObjs = [];
+function placeTrainers() {
+  trainerObjs.forEach(o => { scene.remove(o); const k = dyn.indexOf(o); if (k >= 0) dyn.splice(k, 1); });
+  trainerObjs = [];
+  const tc = stations.trainer; if (!tc) return;
+  const ids = G.trainers[G.map] || [], pool = Extras.trainerPool(curIdx());
+  ids.forEach((id, i) => {
+    const t = pool.find(x => x.id === id); if (!t) return;
+    const sp = tc.spots[i];
+    const m = {}; MUS.forEach(k => m[k] = .55 + .3 * (i / 2));
+    const c = new Rg.Char({ skin: SKINS[t.skin], shorts: SHORTS[t.shorts], hair: HAIRS[1], m });
+    scene.add(c.root); track(c.root); trainerObjs.push(c.root);
+    poseFree(c, V(sp[0], 0, sp[1]), Math.PI, 0, 0, 0, false, 0);
+    const lb = track(makeLabel(t.name.split(' ').slice(-1)[0] + ' · ' + t.keys.map(NAME)[0] + ' ×' + t.boost, '#9dd3ff')); trainerObjs.push(lb);
+    const h = c.headWorld(); lb.position.set(h.x, h.y + .2, h.z); lb.scale.set(3.8, .62, 1);
+  });
+}
+
 /* ---------- itens, loja, mapas ---------- */
 function track(o) { dyn.push(o); return o; }
 function makeFixed(name, x, z, yaw, col) {
@@ -680,13 +805,13 @@ function makeFixed(name, x, z, yaw, col) {
 }
 function disposeTree(o) { o.traverse(m => { if (m.geometry) m.geometry.dispose(); }); }
 const shopItems = () => curMap.shop.map(id => IT.find(i => i.id === id));
-const media = () => KEYS.reduce((a, k) => a + G.lv[k].L, 0) / KEYS.length;
+const media = () => { const ks = ACTK().filter(k => k !== 'porte'); return ks.reduce((a, k) => a + G.lv[k].L, 0) / ks.length; };
 
 function loadMap(id, travel) {
   const idx = Math.max(0, MAPS.findIndex(m => m.id === id)), m = MAPS[idx];
   if (world) {
     if (P.state === 'ex') stopEx();
-    Tourney.reset(); P.state = 'free'; $('tourBar').classList.add('hidden'); cam.focus = null;
+    Tourney.reset(); P.state = 'free'; closeTrn(); $('tourBar').classList.add('hidden'); cam.focus = null;
     npcs.forEach(n => { if (n.st) { scene.add(n.c.root); n.st.occ = null; n.st = null; } n.state = 'idle'; n.timer = rnd(1, 4); n.pos.set(rnd(-10, 10), 0, rnd(10, 20)); poseFree(n.c, n.pos, n.yaw, 0, 0, 0, false, 0); });
     Net.clearOcc();
     scene.remove(world.root); disposeTree(world.root);
@@ -696,7 +821,7 @@ function loadMap(id, travel) {
   }
   curMap = m; G.map = m.id;
   world = World.build(scene, m.world);
-  stations = Gym.buildGym(scene, World, { pal: m.pal, room: m.room, eq: m.eq, equip: m.equip });
+  stations = Gym.buildGym(scene, World, { pal: m.pal, room: m.room, eq: Object.assign({}, m.eq, { unl: !!m.unl }), equip: m.equip });
   ARENA = world.arena; WB = world.bounds;
   Tourney.setArena(ARENA);
   makeFixed('Vendedor', world.shop.cashier[0], world.shop.cashier[1], Math.PI, '#e08a00');
@@ -706,6 +831,8 @@ function loadMap(id, travel) {
     const A = AU[p.tier];
     const lb = track(makeLabel(A.name + '  $' + A.cost, A.color)); lb.position.set(p.x, 4.9, p.z); lb.scale.set(4.2, .8, 1);
   });
+  placeTrainers();
+  stations.forEach(st => { if (st.lockKey) { const lb = track(makeLabel('🔒 ' + NAME(st.lockKey), '#ffcc66')); lb.position.set(st.group.position.x, 7.4, st.group.position.z); lb.scale.set(3, .56, 1); lb.userData.lock = st; } });
   if (travel) { P.pos.set(world.bus.use[0] + 3, 0, world.bus.use[1] - 1); P.yaw = Math.PI; }
   else if (!G.started) { P.pos.set(0, 0, 17); P.yaw = Math.PI; }
   poseFree(P.char, P.pos, P.yaw, 0, 0, 0, false, 0);
@@ -812,6 +939,7 @@ function relRemote(r) {
 }
 Net.onLeave = u => { toast((remotes[u] ? remotes[u].name : 'Jogador') + ' saiu'); dropRemote(u); updateNetTag(); };
 Net.onClear = () => Object.values(remotes).forEach(relRemote);
+Net.onX = (u, d) => Tourney.onX(u, d);
 Net.onState = (u, d) => {
   let r = remotes[u];
   if (!r) {
@@ -829,8 +957,9 @@ function updateRemotes(dt, time) {
     r.tt += dt;
     if (r.tt > 10) { dropRemote(u); continue; }
     const here = d.map === curMap.id;
-    c.root.visible = here; r.label.visible = here;
-    if (r.aura) r.aura.group.visible = here;
+    c.root.visible = here && !d.tr; r.label.visible = here && !d.tr;
+    if (r.aura) r.aura.group.visible = here && !d.tr;
+    if (d.tr) { c.tick(dt); continue; }
     if (!here) { relRemote(r); continue; }
     if (r.tier !== d.a) { if (r.aura) r.aura.dispose(); r.aura = null; r.tier = d.a; if (d.a) { r.aura = new Aura(d.a, .7); scene.add(r.aura.group); } }
     const k = 1 - Math.exp(-12 * dt);
@@ -839,7 +968,7 @@ function updateRemotes(dt, time) {
     if (st && (!st.occ || st.occ === r)) {
       if (r.st !== st) { relRemote(r); r.st = st; st.occ = r; st.group.add(c.root); }
       if (r.w !== d.w) { r.w = d.w; st.setWeight(d.w); }
-      st.pose(c, d.e || 0, dt); c.setFace((d.e || 0) > .05 && !st.continuous ? 'effort' : 'smile');
+      c.sz = 1; c.root.scale.setScalar(1); st.pose(c, d.e || 0, dt); c.setFace((d.e || 0) > .05 && !st.continuous ? 'effort' : 'smile');
       r.pos.copy(st.useW);
     } else {
       relRemote(r);
@@ -847,7 +976,7 @@ function updateRemotes(dt, time) {
       const moving = Math.hypot(d.x - r.pos.x, d.z - r.pos.z) > .15 || d.amp > .3;
       r.amp += ((moving ? 1 : 0) - r.amp) * k;
       if (moving) r.walkT += dt * (d.run ? 14 : 10.5);
-      poseFree(c, r.pos, r.yaw, 0, r.walkT, r.amp, !!d.run, time);
+      c.sz = d.sz || 1; poseFree(c, r.pos, r.yaw, 0, r.walkT, r.amp, !!d.run, time);
       c.setFace('smile');
     }
     c.tick(dt);
@@ -860,7 +989,7 @@ function netTick(dt) {
   if (!Net.role) return;
   netT += dt; if (netT < .1) return; netT = 0;
   const rp = P.char.root.getWorldPosition(new T.Vector3());
-  const d = { name: G.name, skin: G.skin, shorts: G.shorts, map: curMap.id, x: rp.x, z: rp.z, yaw: P.yaw, amp: P.amp, run: !!(keys.ShiftLeft || keys.ShiftRight), a: G.aura };
+  const d = { name: G.name, skin: G.skin, shorts: G.shorts, map: curMap.id, x: rp.x, z: rp.z, yaw: P.yaw, amp: P.amp, run: !!(keys.ShiftLeft || keys.ShiftRight), a: G.aura, sz: +sizeOf().toFixed(3), tr: P.state === 'tour' ? 1 : 0 };
   if (P.state === 'ex' && P.st) { d.s = P.st.id; d.e = +(P.eNow || 0).toFixed(3); d.w = P.w; }
   netM -= .1; if (netM <= 0) { netM = 3; d.m = MUS.map(k => +mval(k).toFixed(3)); }
   Net.send(d);
@@ -900,7 +1029,8 @@ function showTrain(on) {
     (st.endurance ? '<span class="chip" style="background:#1f4f8f;border-color:#6fb4ff">Resistência máxima ↑</span>' : '');
   const wc = st.wtype === 'none';
   $('trW').style.display = wc ? 'none' : 'flex';
-  $('trKeys').innerHTML = st.continuous
+  $('wIn').classList.toggle('hidden', !(curMap.unl && !wc && st.wtype !== 'speed'));
+  $('trKeys').innerHTML = st.grow ? '' : st.continuous
     ? '<b>↑↓</b> velocidade &nbsp; <b>E</b>/<b>Esc</b> descer &nbsp; (cada segundo aumenta sua resistência máxima)'
     : '<b>Espaço</b> (segure) repetir &nbsp; ' + (wc ? '' : '<b>↑↓</b> peso &nbsp; ') + '<b>E</b>/<b>Esc</b> sair';
   refreshBody();
@@ -919,7 +1049,7 @@ function updateHUD(dt) {
     const sp = nearSpot();
     if (sp) {
       const st = sp.st, busy = st && st.occ && st.occ !== P;
-      hint.innerHTML = '<b>E</b>' + (sp.type === 'bus' ? 'Pegar o ônibus (trocar de academia)' : sp.type === 'shop' ? 'Abrir a loja' : sp.type === 'arena' ? 'Inscrever-se no torneio' : st.kind === 'water' ? 'Beber água' : 'Treinar: ' + st.name) + (busy ? ' <small>(ocupado — pedir o lugar)</small>' : '');
+      hint.innerHTML = '<b>E</b>' + (sp.type === 'trn' ? 'Centro de treinadores (contratar até 3)' : sp.type === 'bus' ? 'Pegar o ônibus (trocar de academia)' : sp.type === 'shop' ? 'Abrir a loja' : sp.type === 'arena' ? 'Inscrever-se no torneio' : st.kind === 'water' ? 'Beber água' : 'Treinar: ' + st.name) + (busy ? ' <small>(ocupado — pedir o lugar)</small>' : '');
       hint.classList.remove('hidden');
     } else hint.classList.add('hidden');
   } else hint.classList.add('hidden');
@@ -929,8 +1059,9 @@ function updateHUD(dt) {
     const ratio = ratioOf(st, P.w);
     let cap = '';
     if (st.wtype === 'speed') cap = 'seu ritmo ideal: ' + speedCap().toFixed(1) + ' km/h';
-    else if (st.wtype !== 'none') cap = 'seu limite aqui: ' + Math.floor(capOf(st)) + ' kg';
-    const over = st.wtype !== 'none' && st.wtype !== 'speed' && P.w > capOf(st) + .01;
+    else if (st.wtype !== 'none') cap = (curMap.unl ? 'referência (limite normal): ' : 'seu limite aqui: ') + Math.floor(capOf(st)) + ' kg' + (curMap.unl ? ' — aqui vale QUALQUER peso' : '');
+    if (curMap.unl && $('wIn') !== document.activeElement && st.wtype !== 'none' && st.wtype !== 'speed') $('wIn').value = P.w;
+    const over = !curMap.unl && st.wtype !== 'none' && st.wtype !== 'speed' && P.w > capOf(st) + .01;
     const key = [wv, cap, P.reps, Math.round(P.ct), over, Math.round(G.stamMax)].join('|');
     if (key !== lastTrain) {
       lastTrain = key;
@@ -949,6 +1080,10 @@ function updateHUD(dt) {
   if (P.aura) { const rp = P.char.root.getWorldPosition(new T.Vector3()); P.aura.group.position.set(rp.x, P.state === 'tour' ? ARENA.stage.y : 0, rp.z); P.aura.update(dt); }
   npcs.forEach(n => { if (n.aura) { const rp = n.c.root.getWorldPosition(new T.Vector3()); n.aura.group.position.set(rp.x, 0, rp.z); n.aura.update(dt); } });
   pedAuras.forEach(a => a.update(dt));
+  dyn.forEach(o => { if (o.userData && o.userData.lock) o.visible = !G.unl[o.userData.lock.lockKey]; });
+  // combo
+  const cmb = $('combo'), cb = P.combo;
+  if (P.state === 'ex' && cb && cb.n >= 2) { cmb.classList.remove('hidden'); cmb.className = 'c' + cb.lvl; cmb.innerHTML = '<div class="cx">COMBO ×' + cb.lvl + '</div><div style="font-size:14px">' + cb.n + ' reps seguidas' + (cb.lvl < 3 ? ' · ' + (cb.lvl === 1 ? 5 : 12) + ' para ×' + (cb.lvl + 1) : ' · MÁXIMO!') + '</div><div class="cb"><div style="width:' + (P.rep ? 100 : Math.max(0, cb.t / 3.8 * 100)) + '%"></div></div>'; } else cmb.classList.add('hidden');
 }
 
 /* ---------- laço ---------- */
@@ -957,7 +1092,7 @@ function step(dt) {
   time += dt;
   for (const id in G.buffs) { if (G.buffs[id] > 0) { G.buffs[id] -= dt; if (G.buffs[id] <= 0) { delete G.buffs[id]; toast('Efeito acabou'); } } }
   sun.position.set(cam.tgt.x + 22, 46, cam.tgt.z + 16); sun.target.position.copy(cam.tgt); sun.target.updateMatrixWorld();
-  Tourney.update(dt);
+  if (G.started) Tourney.update(dt);
   updatePlayer(dt, time);
   npcs.forEach(n => updateNpc(n, dt, time));
   updateRemotes(dt, time); netTick(dt);
@@ -973,7 +1108,10 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 Tourney.init({
-  scene, Rg, Aura, G, P, cam, keys, arena: { stage: { x: 46, y: .72, z: 63 }, desk: [46, 50.3] }, makeStation: id => Gym.makeStation(id, curMap.eq), capOf, avgFrac, maxStam, auraMult,
+  scene, Rg, Aura, G, P, cam, keys, arena: { stage: { x: 46, y: .72, z: 63 }, desk: [46, 50.3] }, makeStation: id => Gym.makeStation(id, Object.assign({}, curMap.eq, { unl: false })), capOf, avgFrac, maxStam, auraMult,
+  uid: () => Net.uid, mulberry: Extras.mulberry, mapId: () => curMap.id, mapIdx: curIdx, mapNeed: () => curMap.need || 0, size: sizeOf, muscles: () => MUS.map(k => +mval(k).toFixed(3)),
+  sendX: d => { if (Net.role) Net.sendX(d); }, auraMultOf: x => AU[(x.reg ? x.reg.a : x.bot ? Math.min(x.bot.tier, AU.length - 1) : 0) || 0].mult,
+  toast, mEvent, stopEx: () => stopEx(),
   arenaCfg: () => curMap.arena,
   abilityOf: (st, type) => type === 'speed' ? speedCap() * 1.15 : type === 'reps' ? repsCap() : capOf(st),
   physiqueScore,

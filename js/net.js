@@ -6,8 +6,8 @@
 'use strict';
 const VER = 3, TP = 'acadbloco3/', MAXP = 6;
 const BROKERS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt', 'wss://mqtt-dashboard.com:8884/mqtt', 'wss://test.mosquitto.org:8081/mqtt'];
-const BUILD = 'v9';
-const Net = { build: BUILD, brokers: 0, role: null, code: null, uid: Math.random().toString(36).slice(2, 10), status: '', names: {}, onState: null, onLeave: null, onStatus: null, onClear: null };
+const BUILD = 'v10';
+const Net = { build: BUILD, brokers: 0, role: null, code: null, uid: Math.random().toString(36).slice(2, 10), status: '', names: {}, onState: null, onLeave: null, onStatus: null, onClear: null, onX: null };
 
 const te = new TextEncoder(), td = new TextDecoder();
 const cat = (...parts) => { let n = 0; for (const q of parts) n += q.length; const o = new Uint8Array(n); let i = 0; for (const q of parts) { o.set(q, i); i += q.length; } return o; };
@@ -90,6 +90,7 @@ function recv(pl) {
   if (!Net.role) return;
   seen[m.u] = performance.now();
   if (m.t === 's') { if (!Net.names[m.u]) Net.names[m.u] = (m.d && m.d.name) || '?'; if (Net.onState) Net.onState(m.u, m.d); statusCount(); }
+  else if (m.t === 'x') { if (Net.onX) Net.onX(m.u, m.d); }
   else if (m.t === 'bye') gone(m.u);
   else if (m.t === 'hello' && Net.role === 'host') {
     if (m.ver !== VER) { pub({ t: 'to', to: m.u, k: 'rej', why: 'Versão diferente do jogo. Atualize a página (Ctrl+Shift+R).' }); return; }
@@ -159,6 +160,8 @@ Net.join = async function (code, name) {
 
 /* envia o estado do jogador local */
 Net.send = function (d) { if (Net.role) pub({ t: 's', d: d }); };
+/* mensagem de evento (inscrição no torneio etc.) */
+Net.sendX = function (d) { if (Net.role) pub({ t: 'x', d: d }); };
 
 window.Net = Net;
 })();

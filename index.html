@@ -148,6 +148,26 @@ table.tt tr.out{opacity:.45}
 #onl input{flex:1;padding:7px 9px;font-size:15px;font-weight:700;border-radius:8px;border:2px solid #fff;background:rgba(0,0,0,.45);color:#fff;text-transform:uppercase;outline:none;min-width:0}
 #onl button{padding:7px 12px;font-weight:800;border-radius:8px;border:2px solid #fff;background:#2b6be0;color:#fff}
 #onSt{font-size:12px;margin-top:6px;opacity:.9;min-height:15px}
+
+/* missões, combo, torneio */
+#missions{position:absolute;left:16px;top:176px;width:272px;padding:8px 10px;font-size:12px}
+#missions h3{font-size:12px;letter-spacing:1.5px;display:flex;justify-content:space-between;margin-bottom:5px;cursor:pointer}
+#missions h3 small{opacity:.6;font-weight:600}
+.ms{margin-bottom:6px}.ms .t{display:flex;justify-content:space-between;gap:6px;font-weight:700}
+.ms .t span{flex:1}.ms .t b{color:#ffe46b;white-space:nowrap}
+.ms .mb div{background:linear-gradient(90deg,#6fe28a,#2fae55)}
+#combo{position:absolute;left:50%;bottom:238px;transform:translateX(-50%);text-align:center;font-weight:900;text-shadow:0 3px 0 #000;pointer-events:none}
+#combo .cx{font-size:46px;line-height:1;color:#ffd23c}
+#combo.c2 .cx{color:#ff9a2c;font-size:54px}
+#combo.c3 .cx{color:#ff4a3a;font-size:64px;animation:cb .3s infinite alternate}
+@keyframes cb{from{transform:scale(1)}to{transform:scale(1.12)}}
+#combo .cb{width:150px;height:7px;background:#0d1016;border-radius:5px;margin:3px auto 0;overflow:hidden}
+#combo .cb div{height:100%;background:#ffd23c}
+#tnBanner{position:absolute;left:50%;top:58px;transform:translateX(-50%);padding:6px 18px;font-size:15px;font-weight:800;text-align:center;border:2px solid #ffd23c;max-width:90vw}
+#tnBanner small{display:block;font-weight:600;opacity:.85;font-size:12px}
+#wIn{width:130px;font-size:18px;font-weight:800;text-align:center;border-radius:8px;border:2px solid #fff;background:rgba(0,0,0,.5);color:#fff;margin-top:4px}
+.tcard .foc{font-size:12px;color:#9dd3ff;margin:2px 0}
+.tcard.hired{border-color:#2fae55}
 </style>
 </head>
 <body>
@@ -168,6 +188,9 @@ table.tt tr.out{opacity:.45}
   <div id="tourBar" class="panel hidden"></div>
   <div id="anat" class="panel hidden"></div>
   <div id="netTag" class="panel hidden"></div>
+  <div id="missions" class="panel"></div>
+  <div id="combo" class="hidden"></div>
+  <div id="tnBanner" class="panel hidden"></div>
 
   <div id="toast"></div>
   <div id="pops"></div>
@@ -178,7 +201,7 @@ table.tt tr.out{opacity:.45}
     <div id="trChips"></div>
     <div id="trW">
       <button id="wMinus">−</button>
-      <div id="wBox"><div id="wVal">20<small>kg</small></div><div id="wCap"></div></div>
+      <div id="wBox"><div id="wVal">20<small>kg</small></div><div id="wCap"></div><input id="wIn" type="number" min="0" class="hidden" placeholder="qualquer peso"></div>
       <button id="wPlus">+</button>
     </div>
     <div id="trBar"><div id="trBarF"></div></div>
@@ -188,7 +211,7 @@ table.tt tr.out{opacity:.45}
 
   <div id="help" class="panel">
     <b>WASD</b> andar &nbsp; <b>Shift</b> correr &nbsp; <b>Espaço</b> pular<br>
-    <b>E</b> usar / entrar &nbsp; <b>F</b> posar &nbsp; <b>Tab</b> corpo &nbsp; <b>1-9</b> itens<br>
+    <b>E</b> usar / entrar &nbsp; <b>F</b> posar &nbsp; <b>Tab</b> corpo &nbsp; <b>M</b> missões &nbsp; <b>1-9</b> itens<br>
     <b>Arrastar</b> câmera &nbsp; <b>Roda</b> zoom
   </div>
 </div>
@@ -203,6 +226,11 @@ table.tt tr.out{opacity:.45}
 <div id="maps" class="ov hidden"><div class="ovBox">
   <h2><span>🚌 ÔNIBUS — TROCAR DE ACADEMIA</span><button class="x" id="mapsX">✕</button></h2>
   <div id="mapsBody"></div>
+</div></div>
+
+<div id="trn" class="ov hidden"><div class="ovBox">
+  <h2><span>🏋️ CENTRO DE TREINADORES</span><span id="trnMoney" style="color:#ffe46b"></span><button class="x" id="trnX">✕</button></h2>
+  <div id="trnBody"></div>
 </div></div>
 
 <div id="tour" class="ov hidden"><div class="ovBox">
@@ -230,14 +258,15 @@ table.tt tr.out{opacity:.45}
 </div>
 
 <script src="lib/three.min.js"></script>
-<script src="js/boy_data.js?v=10"></script>
-<script src="js/rig.js?v=10"></script>
-<script src="js/aura.js?v=10"></script>
-<script src="js/maps.js?v=10"></script>
-<script src="js/net.js?v=10"></script>
-<script src="js/world.js?v=10"></script>
-<script src="js/gym.js?v=10"></script>
-<script src="js/tourney.js?v=10"></script>
-<script src="js/main.js?v=10"></script>
+<script src="js/boy_data.js?v=11"></script>
+<script src="js/rig.js?v=11"></script>
+<script src="js/aura.js?v=11"></script>
+<script src="js/extras.js?v=11"></script>
+<script src="js/maps.js?v=11"></script>
+<script src="js/net.js?v=11"></script>
+<script src="js/world.js?v=11"></script>
+<script src="js/gym.js?v=11"></script>
+<script src="js/tourney.js?v=11"></script>
+<script src="js/main.js?v=11"></script>
 </body>
 </html>

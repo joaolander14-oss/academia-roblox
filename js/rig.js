@@ -6,10 +6,11 @@
 'use strict';
 const T = THREE, B = window.BOY;
 
-const MUSCLES = ['peito', 'costas', 'ombros', 'biceps', 'triceps', 'antebraco', 'abdomen', 'quadriceps', 'posterior', 'panturrilha'];
+const MUSCLES = ['peito', 'costas', 'ombros', 'biceps', 'triceps', 'antebraco', 'abdomen', 'quadriceps', 'posterior', 'panturrilha', 'trapezio', 'lombar', 'obliquos'];
 const MNAME = {
   peito: 'Peito', costas: 'Costas', ombros: 'Ombros', biceps: 'Bíceps', triceps: 'Tríceps', antebraco: 'Antebraço',
-  abdomen: 'Abdômen', quadriceps: 'Quadríceps', posterior: 'Posterior / Glúteos', panturrilha: 'Panturrilha'
+  abdomen: 'Abdômen', quadriceps: 'Quadríceps', posterior: 'Posterior / Glúteos', panturrilha: 'Panturrilha',
+  trapezio: 'Trapézio', lombar: 'Lombar', obliquos: 'Oblíquos'
 };
 const H0 = 2.15;                 // altura do quadril em pé (piso até a pelve)
 const ANK = -B.J.leg0.soleY;     // do tornozelo até a sola
@@ -58,6 +59,7 @@ const _x = new T.Vector3(), _y = new T.Vector3(), _z = new T.Vector3();
 const _m = new T.Matrix4();
 const _q1 = new T.Quaternion(), _q2 = new T.Quaternion(), _pq = new T.Quaternion(), _tq = new T.Quaternion();
 const _eu = new T.Euler();
+const _ws = new T.Vector3();
 
 function basisQuat(d, zsrc, out) {
   _y.copy(d).negate();
@@ -87,6 +89,8 @@ class Char {
     this.root.rotation.order = 'YXZ';
     this._build();
     this._initCaps();
+    this._initBlobs();
+    this.sz = 1;
     this.applyMuscles();
   }
 
@@ -202,6 +206,7 @@ class Char {
     const Mv = k => Math.min(1.15, this.m[k] + this.pump[k]);
     const pe = Mv('peito'), ba = Mv('costas'), de = Mv('ombros'), bi = Mv('biceps'), tr = Mv('triceps'), fo = Mv('antebraco');
     const ab = Mv('abdomen'), qu = Mv('quadriceps'), po = Mv('posterior'), ca = Mv('panturrilha');
+    const tp = Mv('trapezio'), lo = Mv('lombar'), ob = Mv('obliquos');
     const D = this.dim, J = B.J;
     // base "magrinho": tudo começa mais fino que o modelo original
     const TB = .9, AB = .8, LB = .84;
@@ -209,9 +214,9 @@ class Char {
     // tronco
     this._def('torso', (y, s) => {
       const cp = bump(y, 1.25, .62), ap = bump(y, .38, .5), bp = bump(y, 1.1, .75), gp = bump(y, .0, .4);
-      s[0] = (TB + .1) + .2 * ba * bump(y, 1.1, .65) + .05 * pe * cp;
-      s[1] = TB + .08 + .55 * pe * cp + .45 * ab * ap;
-      s[2] = TB + .08 + .6 * ba * bp + .7 * po * gp;
+      s[0] = (TB + .1) + .26 * ba * bump(y, 1.05, .7) + .05 * pe * cp + .3 * ob * bump(y, .4, .38) + .16 * tp * bump(y, 1.7, .28);
+      s[1] = TB + .08 + .62 * pe * cp + .5 * ab * ap + .1 * ob * ap;
+      s[2] = TB + .08 + .62 * ba * bp + .7 * po * gp + .4 * lo * bump(y, .25, .45) + .18 * tp * bump(y, 1.65, .3);
     });
     // braços
     const armU = (y, s) => {
@@ -274,8 +279,46 @@ class Char {
       l.short.position.set(0, -.2, (F + Bk) / 2);
     });
     this._caps();
+    this._blobGrow();
   }
 
+
+
+  /* ---------- volumes extras (peitoral, deltoide, trapézio, abdômen, glúteo, coxa...) — elipsoides de pele que crescem com o músculo ---------- */
+  _initBlobs() {
+    const geo = new T.SphereGeometry(1, 18, 12);
+    this.blobs = [];
+    const add = (parent, key, pos, base, grow, thr) => {
+      const m = new T.Mesh(geo, this.mSkin); m.castShadow = true; m.frustumCulled = false; parent.add(m);
+      this.blobs.push({ m, key, pos, base, grow, thr: thr || 0 });
+    };
+    const tp = this.torso;
+    [1, -1].forEach(s => {
+      add(tp, 'peito', [s * .37, 1.14, .38], [.1, .08, .06], [.3, .24, .2], .06);
+      add(tp, 'trapezio', [s * .3, 1.76, -.12], [.06, .05, .08], [.3, .3, .2], .05);
+      add(tp, 'posterior', [s * .3, .02, -.34], [.14, .12, .06], [.18, .16, .22], .12);
+      add(tp, 'obliquos', [s * .66, .46, .0], [.05, .2, .2], [.1, .08, .06], .12);
+      add(tp, 'costas', [s * .62, 1.0, -.3], [.06, .14, .08], [.28, .28, .1], .15);
+    });
+    [0, 1].forEach(i => {
+      add(this.arms[i].up, 'ombros', [0, -.12, 0], [.2, .16, .2], [.2, .17, .19], .04);
+      add(this.arms[i].up, 'biceps', [0, -.5, .2], [.12, .2, .1], [.16, .12, .14], .1);
+      add(this.arms[i].up, 'triceps', [0, -.5, -.22], [.12, .2, .1], [.16, .12, .14], .1);
+      add(this.legs[i].up, 'quadriceps', [0, -.5, .28], [.16, .3, .1], [.16, .1, .16], .1);
+      add(this.legs[i].up, 'posterior', [0, -.5, -.3], [.14, .26, .08], [.14, .1, .14], .12);
+    });
+    add(tp, 'lombar', [0, .35, -.36], [.18, .3, .06], [.2, .1, .14], .1);
+    [-1, 1].forEach(sx => [0, 1, 2].forEach(r => add(tp, 'abdomen', [sx * .19, .66 - r * .24, .44], [.11, .09, .05], [.05, .04, .09], .25)));
+  }
+  _blobGrow() {
+    const Mv = k => Math.min(1.15, this.m[k] + this.pump[k]);
+    for (const b of this.blobs) {
+      const v = Mv(b.key), t = Math.max(0, (v - b.thr) / (1 - b.thr));
+      const e = t * t * (3 - 2 * t);
+      b.m.visible = e > .02;
+      if (b.m.visible) { b.m.position.set(b.pos[0], b.pos[1], b.pos[2]); b.m.scale.set(b.base[0] * (.4 + .6 * e) + b.grow[0] * e, b.base[1] * (.4 + .6 * e) + b.grow[1] * e, b.base[2] * (.4 + .6 * e) + b.grow[2] * e); }
+    }
+  }
 
   /* ---------- tampas de junta: esferas de pele que preenchem as frestas nos cotovelos, joelhos etc. ---------- */
   _initCaps() {
@@ -289,11 +332,11 @@ class Char {
     [0, 1].forEach(s => {
       const A = J['arm' + s], Lg = J['leg' + s];
       const arm = this.arms[s], leg = this.legs[s];
-      add(arm.up, [{ p: 'armU' + s, ids: sel('armU' + s, y => y > -.3), off: [0, 0, 0] }]);
-      add(arm.lo, [{ p: 'armU' + s, ids: sel('armU' + s, y => y < A.elb[1] + .3), off: A.elb }, { p: 'armL' + s, ids: sel('armL' + s, y => y > -.3), off: [0, 0, 0] }]);
-      add(leg.up, [{ p: 'legU' + s, ids: sel('legU' + s, y => y > -.3), off: [0, 0, 0] }]);
-      add(leg.lo, [{ p: 'legU' + s, ids: sel('legU' + s, y => y < Lg.knee[1] + .3), off: Lg.knee }, { p: 'legL' + s, ids: sel('legL' + s, y => y > -.3), off: [0, 0, 0] }]);
-      add(leg.foot, [{ p: 'legL' + s, ids: sel('legL' + s, y => y < Lg.ankle[1] + .25), off: Lg.ankle }, { p: 'foot' + s, ids: sel('foot' + s, y => y > -.25), off: [0, 0, 0] }]);
+      add(arm.up, [{ p: 'armU' + s, ids: sel('armU' + s, y => y > -.12), off: [0, 0, 0] }]);
+      add(arm.lo, [{ p: 'armU' + s, ids: sel('armU' + s, y => y < A.elb[1] + .1), off: A.elb }, { p: 'armL' + s, ids: sel('armL' + s, y => y > -.1), off: [0, 0, 0] }]);
+      add(leg.up, [{ p: 'legU' + s, ids: sel('legU' + s, y => y > -.12), off: [0, 0, 0] }]);
+      add(leg.lo, [{ p: 'legU' + s, ids: sel('legU' + s, y => y < Lg.knee[1] + .1), off: Lg.knee }, { p: 'legL' + s, ids: sel('legL' + s, y => y > -.1), off: [0, 0, 0] }]);
+      add(leg.foot, [{ p: 'legL' + s, ids: sel('legL' + s, y => y < Lg.ankle[1] + .1), off: Lg.ankle }, { p: 'foot' + s, ids: sel('foot' + s, y => y > -.12), off: [0, 0, 0] }]);
     });
   }
   _caps() {
@@ -306,7 +349,7 @@ class Char {
           if (x < x0) x0 = x; if (x > x1) x1 = x; if (z < z0) z0 = z; if (z > z1) z1 = z;
         }
       }
-      const hx = (x1 - x0) / 2 * .97, hz = (z1 - z0) / 2 * .97;
+      const hx = (x1 - x0) / 2 * .94, hz = (z1 - z0) / 2 * .94;
       c.mesh.position.set((x0 + x1) / 2, 0, (z0 + z1) / 2);
       c.mesh.scale.set(hx, Math.min(hx, hz) * .98, hz);
     }
@@ -358,7 +401,9 @@ class Char {
 
   _ik(limb, tgt, pole, leg) {
     const up = limb.up, lo = limb.lo;
-    const L1 = limb.L1, L2 = limb.L2;
+    this.root.updateWorldMatrix(true, false);
+    const ks = this.root.getWorldScale(_ws).x;     // personagem maior/menor: comprimento dos ossos acompanha
+    const L1 = limb.L1 * ks, L2 = limb.L2 * ks;
     const sign = leg ? 1 : -1;
     up.getWorldPosition(_S);
     this._toWorld(tgt, _a);
@@ -389,7 +434,7 @@ class Char {
   reachLeg(i, tgt, pole, flat) {
     this.root.updateWorldMatrix(true, false);
     const l = this.legs[i];
-    this._ik(l, new T.Vector3(tgt.x, tgt.y + ANK, tgt.z), pole, true);
+    this._ik(l, new T.Vector3(tgt.x, tgt.y + ANK * this.root.scale.x, tgt.z), pole, true);
     if (flat !== false) {
       l.lo.updateWorldMatrix(true, false);
       l.lo.getWorldQuaternion(_q1);

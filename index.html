@@ -82,6 +82,9 @@ button{pointer-events:auto;cursor:pointer;font-family:inherit}
 .sw{display:flex;gap:8px;flex-wrap:wrap}
 .sw i{width:34px;height:34px;border-radius:8px;border:3px solid rgba(255,255,255,.35);cursor:pointer}
 .sw i.on{border-color:#fff;box-shadow:0 0 0 2px #2b6be0}
+.sw.face{max-height:150px;overflow-y:auto}
+.sw.face canvas{width:46px;height:56px;border-radius:8px;border:3px solid rgba(255,255,255,.35);cursor:pointer;box-sizing:border-box}
+.sw.face canvas.on{border-color:#fff;box-shadow:0 0 0 2px #2b6be0}
 #go{margin-top:20px;width:100%;padding:14px;font-size:22px;font-weight:900;border-radius:12px;border:3px solid #fff;background:linear-gradient(#3fcf5c,#1d9a3a);color:#fff;text-shadow:0 2px 3px rgba(0,0,0,.4)}
 #go:hover{filter:brightness(1.12)}
 #reset{margin-top:10px;background:none;border:none;color:#fff;opacity:.55;font-size:12px;text-decoration:underline}
@@ -248,6 +251,8 @@ table.tt tr.out{opacity:.45}
     <div class="sw" id="swSkin"></div>
     <label>COR DO SHORT</label>
     <div class="sw" id="swShorts"></div>
+    <label>ROSTO</label>
+    <div class="sw face" id="swFace"></div>
     <div id="onl"><b style="font-size:12px;letter-spacing:1.5px">🌐 MODO ONLINE (opcional)</b>
       <div class="row"><button id="onHost">Criar sala</button><input id="onCode" maxlength="6" placeholder="CÓDIGO"><button id="onJoin">Entrar</button></div>
       <div id="onSt"></div><div style="font-size:11px;opacity:.6;margin-top:4px">versão do online: <b id="netVer">?</b></div></div>
@@ -258,15 +263,15 @@ table.tt tr.out{opacity:.45}
 </div>
 
 <script src="lib/three.min.js"></script>
-<script src="js/boy_data.js?v=13"></script>
-<script src="js/rig.js?v=13"></script>
-<script src="js/aura.js?v=13"></script>
-<script src="js/extras.js?v=13"></script>
-<script src="js/maps.js?v=13"></script>
-<script src="js/net.js?v=13"></script>
-<script src="js/world.js?v=13"></script>
-<script src="js/gym.js?v=13"></script>
-<script src="js/tourney.js?v=13"></script>
-<script src="js/main.js?v=13"></script>
+<script src="js/boy_data.js?v=16"></script>
+<script src="js/rig.js?v=16"></script>
+<script src="js/aura.js?v=16"></script>
+<script src="js/extras.js?v=16"></script>
+<script src="js/maps.js?v=16"></script>
+<script src="js/net.js?v=16"></script>
+<script src="js/world.js?v=16"></script>
+<script src="js/gym.js?v=16"></script>
+<script src="js/tourney.js?v=16"></script>
+<script src="js/main.js?v=16"></script>
 </body>
 </html>

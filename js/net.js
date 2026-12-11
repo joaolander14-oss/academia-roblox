@@ -6,7 +6,7 @@
 'use strict';
 const VER = 3, TP = 'acadbloco3/', MAXP = 6;
 const BROKERS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt', 'wss://mqtt-dashboard.com:8884/mqtt', 'wss://test.mosquitto.org:8081/mqtt'];
-const BUILD = 'v13';
+const BUILD = 'v14';
 const Net = { build: BUILD, brokers: 0, role: null, code: null, uid: Math.random().toString(36).slice(2, 10), status: '', names: {}, onState: null, onLeave: null, onStatus: null, onClear: null, onX: null };
 
 const te = new TextEncoder(), td = new TextDecoder();

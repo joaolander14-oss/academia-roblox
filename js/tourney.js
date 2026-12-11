@@ -70,7 +70,7 @@ function mkEvent(S) {
   const base = clamp(C.mapNeed() / 100 + .1, .08, .95);
   BOTS.forEach((name, i) => {
     const f = clamp(base + (rng() - .5) * .3, .04, 1), tier = Math.floor(rng() * (1 + C.mapIdx() * .55)), r = .88 + rng() * .24;
-    const b = { name, f, tier: Math.min(tier, 8), skin: SKINS[Math.floor(rng() * 6)], shorts: SHORTS[Math.floor(rng() * 6)], hair: HAIRS[i % 5], r: rng() };
+    const b = { name, f, tier: Math.min(tier, 8), skin: SKINS[Math.floor(rng() * 6)], shorts: SHORTS[Math.floor(rng() * 6)], hair: HAIRS[i % 5], face: Math.floor(rng() * C.Rg.FACES.length), r: rng() };
     if (type === 'physique') b.score = 100 * (.55 * f + .2 * (.5 + rng() * .5) + .25 * f * (.5 + rng() * .5)) * (.93 + rng() * .14);
     else if (ev.mix) { b.cap = botAbility(type, st, f, r); b.score = b.cap; }
     else { b.cap = botAbility(type, st, f, r); b.bid = snapW(st, b.cap * (.85 + rng() * .27)); }
@@ -79,7 +79,7 @@ function mkEvent(S) {
   });
   ev.crowd = ev.bots.map((b, i) => {
     const m = {}; C.Rg.MUSCLES.forEach(k => m[k] = (C.Rg.MUSCLES.indexOf(k) < 10 ? b.f : 0));
-    const c = new C.Rg.Char({ skin: b.skin, shorts: b.shorts, hair: b.hair, m });
+    const c = new C.Rg.Char({ skin: b.skin, shorts: b.shorts, hair: b.hair, face: b.face, m });
     c.root.visible = false; C.scene.add(c.root);
     b.c = c; b.sl = crowdSlot(i);
     if (b.tier > 0) { b.aura = new C.Aura(b.tier, .7); C.scene.add(b.aura.group); }
@@ -108,7 +108,7 @@ function sendReg(ev) {
 }
 function doReg(ev, bid) {
   const ab = myAbility(ev);
-  ev.reg = { name: C.G.name, skin: C.G.skin, shorts: C.G.shorts, a: C.G.aura, sz: C.size(), m: C.muscles(), bid: ev.type === 'physique' || ev.mix ? 0 : bid, cap: +ab.toFixed(2), score: +ab.toFixed(2) };
+  ev.reg = { name: C.G.name, fc: C.G.face, skin: C.G.skin, shorts: C.G.shorts, a: C.G.aura, sz: C.size(), m: C.muscles(), bid: ev.type === 'physique' || ev.mix ? 0 : bid, cap: +ab.toFixed(2), score: +ab.toFixed(2) };
   ev.regs[myId()] = ev.reg; sendReg(ev); ev.lastSend = ev.t;
 }
 Tn.onX = (uid, d) => {
@@ -208,7 +208,7 @@ function buildRoster(ev) {
     if (x.bot) { x.c = x.bot.c; x.aura = x.bot.aura; x.sl = x.bot.sl; return; }
     if (x.me) { x.c = C.P.char; x.sl = crowdSlot(slot++); return; }
     const g = x.reg, m = {}; C.Rg.MUSCLES.forEach((k, i) => m[k] = (g.m && g.m[i]) || 0);
-    const c = new C.Rg.Char({ skin: g.skin, shorts: g.shorts, hair: '#3b2a1a', m }); c.sz = g.sz || 1;
+    const c = new C.Rg.Char({ skin: g.skin, shorts: g.shorts, hair: '#3b2a1a', face: g.fc | 0, m }); c.sz = g.sz || 1;
     c.root.visible = false; C.scene.add(c.root);
     x.c = c; x.sl = crowdSlot(slot++);
     let au = null; if (g.a) { au = new C.Aura(g.a, .7); C.scene.add(au.group); }

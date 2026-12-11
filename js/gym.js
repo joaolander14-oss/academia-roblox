@@ -842,14 +842,199 @@ function buildRoom(scene, th) {
   return room;
 }
 
+/* ===== FLEXÃO DE PESCOÇO COM CINTA (pescoço) ===== */
+function stPonte() {
+  const st = base('ponte', 'Cinta de pescoço', {
+    shares: { pescoco: 1, trapezio: .3 }, wtype: 'plate', wmin: 5, wmax: 100, wstep: 5, wdef: 5,
+    cap0: 6, capPer: 1.8, cost: 3.5, xp: 12, use: [0, 3], camDir: [.9, .45], camDist: 10,
+    colliders: [[-2.4, -2.2, 2.4, 2.6]]
+  });
+  const g = st.group;
+  bx(g, 7, .12, 6, 0x20242a, 0, .06, -.2);
+  bx(g, 2.2, .35, 2.4, PAD, 0, .68, .3);
+  bx(g, 2.3, .1, 2.5, 0xe08a00, 0, .46, .3);
+  bx(g, 2.2, 3.4, .35, PAD, 0, 2.6, -1.15);
+  bx(g, .5, 1.1, .5, FRAME, 0, .5, .3);
+  bx(g, .5, 3.4, .4, FRAME, 0, 2.2, -1.5);
+  bx(g, .8, .3, 2.2, FRAME, 0, .15, -.4);
+  bx(g, 1.2, .5, .1, 0xd23b32, 2.6, 2.2, -1.9, 'basic');       // plaquinha
+  const strap = bx(g, 1.3, .18, 1.3, 0x15171a, 0, 3, 0);       // cinta na testa
+  const plate = new T.Group(); g.add(plate);
+  const pm = cy(plate, 1, .3, 0x2b6be0, 0, 0, 0, 'x', null, 20);
+  const chain = new Cable(g, 0x9aa0a8, .05);
+  st.setWeight = w => { const r = .38 + .0068 * Math.min(w, 120); pm.scale.set(1, r, r); };
+  const hpt = V(0, 0, 0), pp = V(0, 0, 0);
+  st.pose = (c, e) => {
+    const d = c.dim;
+    c.resetLimbs();
+    const pz = -1.0 + .5 + d.backT;
+    c.place(0, 1.35, pz, 0, 0);
+    c.torso.rotation.x = -.06;
+    c.head.rotation.x = lerp(-.05, .75, e);
+    [0, 1].forEach(i => { const s = i ? -1 : 1; c.reachLeg(i, V(s * .85, 0, pz + 1.55), V(s * .1, .4, 1)); });
+    [0, 1].forEach(i => { const s = i ? -1 : 1; c.reachArm(i, V(s * .9, 1.95, pz + 1.15), V(s * .6, -.5, -.5)); });
+    c.head.updateMatrixWorld(true);
+    hpt.copy(g.worldToLocal(c.head.localToWorld(V(0, .95, .66))));
+    strap.position.copy(hpt); strap.rotation.x = c.head.rotation.x;
+    pp.set(0, hpt.y - 2.3, hpt.z + .45 + .4 * e);
+    plate.position.copy(pp);
+    chain.set(hpt, pp);
+  };
+  st.leave = () => { strap.position.set(1.6, .6, 1.2); strap.rotation.x = 0; plate.position.set(2.6, .35, 1.2); chain.set(V(1.6, .6, 1.2), V(2.6, .35, 1.2)); };
+  st.leave();
+  return st;
+}
+
+/* ===== ELEVAÇÃO PÉLVICA (glúteos) ===== */
+function stHipThrust() {
+  const st = base('hipthrust', 'Elevação pélvica', {
+    shares: { gluteos: 1, posterior: .5, quadriceps: .25 }, wtype: 'plate', wmin: 20, wmax: 300, wstep: 5, wdef: 20,
+    cap0: 30, capPer: 9.5, cost: 6.5, xp: 12, use: [0, 2.8], camDir: [.95, .5], camDist: 12,
+    colliders: [[-3, -4.4, 3, 2.4]]
+  });
+  const g = st.group;
+  const benchY = .62, shZ = -2.5;
+  bx(g, 8, .12, 8, 0x20242a, 0, .06, -.6);
+  bx(g, 2.8, benchY - .12, 1.7, PAD, 0, (benchY + .12) / 2, shZ - .5);
+  bx(g, 2.9, .08, 1.8, 0x8a3fb8, 0, benchY - .02, shZ - .5);
+  [1, -1].forEach(s => bx(g, .3, .6, 1.4, FRAME, s * 1.2, .3, shZ - .5));
+  bx(g, 8, .02, .3, YEL, 0, .13, 3.2, 'basic');
+  const bar = makeBarbell(); g.add(bar);
+  st.setWeight = w => bar.setLoad(w);
+  st.pose = (c, e) => {
+    const d = c.dim;
+    c.resetLimbs();
+    const axisY = benchY + .5 + d.lieT + .02;
+    const a = lerp(-.3, .32, e);
+    c.place(0, axisY + 1.5 * Math.sin(a), shZ + 1.5 * Math.cos(a), 0, -Math.PI / 2 - a);
+    c.head.rotation.x = a * .8;
+    [0, 1].forEach(i => { const s = i ? -1 : 1; c.reachLeg(i, V(s * .85, .14, shZ + 2.55), V(s * .3, 1, .2)); });
+    [0, 1].forEach(i => { const s = i ? -1 : 1; c.reachArm(i, c.tpt(s * 1.25, .1, .78), V(s * .7, .4, -.2)); });
+    bar.position.copy(c.hand(0)).add(c.hand(1)).multiplyScalar(.5);
+  };
+  st.leave = () => { bar.position.set(0, .45, 1.6); };
+  st.leave();
+  return st;
+}
+
+/* ===== CADEIRA ADUTORA (adutores) ===== */
+function stAdutora() {
+  const st = base('adutora', 'Cadeira adutora', {
+    shares: { adutores: 1, quadriceps: .2 }, wtype: 'stack', wmin: 5, wmax: 100, wstep: 5, wdef: 10,
+    cap0: 14, capPer: 3.0, cost: 4.5, xp: 12, use: [0, 3], camDir: [.9, .55], camDist: 12,
+    colliders: [[-3, -4.4, 3, 2.4]]
+  });
+  const g = st.group;
+  bx(g, 7.4, .12, 8, 0x20242a, 0, .06, -1.2);
+  bx(g, 2.2, .35, 2.4, PAD, 0, .68, .3);
+  bx(g, 2.3, .1, 2.5, 0x2fae55, 0, .46, .3);
+  bx(g, 2.2, 3.4, .35, PAD, 0, 2.6, -1.15);
+  bx(g, .5, 1.1, .5, FRAME, 0, .5, .3);
+  bx(g, .5, 3.4, .4, FRAME, 0, 2.2, -1.5);
+  bx(g, 3.2, .3, 2.2, FRAME, 0, .15, .6);
+  [1, -1].forEach(s => { bx(g, .3, .3, 1.4, FRAME, s * 1.35, 1.3, .1); bx(g, .25, 1.0, .25, CHROME, s * 1.35, 1.75, .85, 'chrome'); });
+  const pads = [0, 1].map(() => bx(g, .45, 1.05, 1.2, PAD, 0, 1.7, 1));
+  const stack = makeStack(g, 0, -3.6);
+  st.setWeight = w => stack.setWeight(w);
+  const kp = V(0, 0, 0);
+  st.pose = (c, e) => {
+    const d = c.dim;
+    c.resetLimbs();
+    const pz = -1.0 + .5 + d.backT;
+    c.place(0, 1.35, pz, 0, 0);
+    c.torso.rotation.x = -.06;
+    [0, 1].forEach(i => { const s = i ? -1 : 1; c.reachLeg(i, V(s * lerp(1.7, .55, e), 0, pz + 1.5), V(s * 1.0, .2, .8)); });
+    [0, 1].forEach(i => { const s = i ? -1 : 1; c.reachArm(i, V(s * 1.35, 1.95, pz + 1.1), V(s * .8, -.4, -.4)); });
+    [0, 1].forEach(i => {
+      const s = i ? -1 : 1;
+      c.legs[i].lo.updateWorldMatrix(true, false);
+      kp.copy(g.worldToLocal(c.legs[i].lo.getWorldPosition(new T.Vector3())));
+      pads[i].position.set(kp.x + s * .62, kp.y, kp.z + .55);
+    });
+    stack.setLift(e * 1.2);
+  };
+  st.leave = () => { pads[0].position.set(1.6, 1.7, 1.2); pads[1].position.set(-1.6, 1.7, 1.2); stack.setLift(0); };
+  st.leave();
+  return st;
+}
+
+/* ===== PULLOVER (serrátil) ===== */
+function stPullover() {
+  const st = base('pullover', 'Pullover (halter)', {
+    shares: { serratil: 1, peito: .35, costas: .35 }, wtype: 'dumbbell', wmin: 4, wmax: 80, wstep: 2, wdef: 8,
+    cap0: 9, capPer: 2.4, cost: 4.5, xp: 12, use: [0, 3.9], camDir: [.9, .55], camDist: 12,
+    colliders: [[-2.6, -4.6, 2.6, 2.3]]
+  });
+  const g = st.group;
+  const padTop = 1.2;
+  bx(g, 2.4, .35, 6.4, PAD, 0, padTop - .17, -1.3);
+  bx(g, 2.5, .08, 6.5, 0x2b6be0, 0, padTop - .38, -1.3);
+  [-2.6, 1.3].forEach(z => bx(g, .5, 1.05, .5, FRAME, 0, .5, z));
+  bx(g, .5, 1.0, 5.2, FRAME, 0, .5, -1.0);
+  bx(g, 9, .1, 7.4, 0x20242a, 0, .05, -1.2);
+  const db = makeDumbbell(); g.add(db);
+  st.setWeight = w => db.setWeight(Math.min(w, 140));
+  st.pose = (c, e) => {
+    const d = c.dim;
+    c.resetLimbs();
+    const ry = padTop + .5 + d.lieT + .02;
+    c.place(0, ry, 0, 0, -Math.PI / 2);
+    [0, 1].forEach(i => { const s = i ? -1 : 1; c.reachLeg(i, V(s * .95, padTop + .02, 1.55), V(s * .2, 1, .4)); });
+    const s0 = c.sh(0), th = lerp(.1, 1.4, e);
+    [0, 1].forEach(i => {
+      const s = i ? -1 : 1;
+      c.reachArm(i, V(s * .3, s0.y + 1.75 * Math.cos(th), s0.z - 1.75 * Math.sin(th) + .2 * (1 - e)), V(s * .8, .3, .6));
+    });
+    db.position.copy(c.hand(0)).add(c.hand(1)).multiplyScalar(.5);
+  };
+  st.leave = () => { db.position.set(2.2, .9, 2.4); };
+  st.leave();
+  return st;
+}
+
+/* ===== VOADOR INVERSO (ombro posterior) ===== */
+function stVoador() {
+  const st = base('voador', 'Voador inverso', {
+    shares: { ombrosPost: 1, trapezio: .3, costas: .25 }, wtype: 'dumbbell', wmin: 2, wmax: 50, wstep: 2, wdef: 4,
+    cap0: 5, capPer: 1.5, cost: 3.5, xp: 12, use: [0, 3], camDir: [.9, .5], camDist: 11,
+    colliders: [[-3, -2.4, 3, 1.8]]
+  });
+  const g = st.group;
+  bx(g, 8, .14, 5.6, 0x20242a, 0, .07, -.2);
+  bx(g, 8, .02, .3, YEL, 0, .15, 2.1, 'basic');
+  bx(g, 6, .3, 1.2, FRAME, 0, 1.4, -2.3);
+  [1, -1].forEach(s => bx(g, .3, 1.4, .3, FRAME, s * 2.9, .7, -2.3));
+  [0, 1, 2, 3, 4].forEach(i => { const d = makeDumbbell(); d.setWeight(4 + i * 6); d.position.set(-2.2 + i * 1.1, 1.8, -2.3); g.add(d); });
+  const db = [makeDumbbell(), makeDumbbell()]; db.forEach(d => g.add(d));
+  st.setWeight = w => db.forEach(d => d.setWeight(Math.min(w, 80)));
+  st.pose = (c, e) => {
+    const d = c.dim;
+    c.resetLimbs();
+    c.place(0, .14 + 2.0, -.1, 0, 0);
+    c.torso.rotation.x = 1.1;
+    c.head.rotation.x = -.7;
+    [0, 1].forEach(i => { const s = i ? -1 : 1; c.reachLeg(i, V(s * (d.legPx + .02), .14, -.1), V(s * .1, .3, 1)); });
+    const ph = lerp(.05, 1.2, e);
+    [0, 1].forEach(i => {
+      const s = i ? -1 : 1, sp = c.sh(i);
+      c.reachArm(i, V(sp.x + s * 1.8 * Math.sin(ph), sp.y - 1.8 * Math.cos(ph), sp.z + .1), V(s * .3, .2, -1));
+      db[i].position.copy(c.hand(i)); db[i].rotation.set(0, Math.PI / 2, 0);
+    });
+  };
+  st.leave = () => { db[0].position.set(-.9, .9, -1.4); db[1].position.set(.9, .9, -1.4); db.forEach(x => x.rotation.set(0, 0, 0)); };
+  st.leave();
+  return st;
+}
+
 /* ---------- setores, montagem ---------- */
 const WORLD = { w: 80, d: 56 };
 const FACT = {
   supino: stSupino, rosca: stRosca, triceps: stTriceps, barrafixa: stBarraFixa, agacho: stAgacho, panturrilha: stPanturrilha,
   abdominal: stAbdominal, desenv: stDesenv, puxada: stPuxada, terra: stTerra, punho: stPunho, alonga: stAlongamento,
-  encolhimento: stEncolhimento, bomdia: stBomDia, obliquo: stObliquo
+  encolhimento: stEncolhimento, bomdia: stBomDia, obliquo: stObliquo,
+  ponte: stPonte, hipthrust: stHipThrust, adutora: stAdutora, pullover: stPullover, voador: stVoador
 };
-const LOCK = { encolhimento: 'trapezio', bomdia: 'lombar', obliquo: 'obliquos', suspensao: 'porte' };
+const LOCK = { encolhimento: 'trapezio', bomdia: 'lombar', obliquo: 'obliquos', suspensao: 'porte', ponte: 'pescoco', hipthrust: 'gluteos', adutora: 'adutores', pullover: 'serratil', voador: 'ombrosPost' };
 function defaultExtra(st) {
   const t = { plate: [.45, .45], stack: [.3, .4], dumbbell: [.35, .4], none: [.3, .4], speed: [.1, .3] }[st.wtype] || [.3, .4];
   return { tendoes: t[0], articulacoes: t[1] };
@@ -978,6 +1163,7 @@ function buildGym(scene, World, th) {
   E.M.forEach((id, i) => { if (id) put(mk(id), [-7, 7.5][i], -6, 0); });
   E.R.forEach((id, i) => { if (id) { const st = mk(id); uniq(st); put(st, 36.6, [-20, -12, -4, 4][i], -PI2); } });
   (E.F || []).forEach((id, i) => { if (id) put(mk(id), [-22, -12.5, 14, 23][i], 20.5, Math.PI); });
+  (E.G || ['ponte', 'hipthrust', 'adutora', 'pullover', 'voador']).forEach((id, i) => { if (id) put(mk(id), [-21, -9.5, 0, 9.5, 21][i], -15, 0); });   // fileira dos músculos extras (liberados por missões)
   put(stAgua(), 38.3, 17, -PI2);
   list.trainer = buildTrainerCenter(root, World);
   root.updateMatrixWorld(true);

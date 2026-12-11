@@ -24,13 +24,13 @@ const CORE = MUS.slice(0, 10);                       // músculos sempre liberad
 const KEYS = [...MUS, 'porte', ...EXTRA];
 const NAME = k => k === 'tendoes' ? 'Tendões' : k === 'articulacoes' ? 'Articulações' : k === 'porte' ? 'Porte (tamanho)' : MN[k];
 const G = {
-  name: sv.name || 'Bloquinho', skin: sv.skin || SKINS[0], shorts: sv.shorts || SHORTS[0], lv: {}, w: sv.w || {}, started: false,
+  name: sv.name || 'Bloquinho', face: (sv.face | 0) % Rg.FACES.length, skin: sv.skin || SKINS[0], shorts: sv.shorts || SHORTS[0], lv: {}, w: sv.w || {}, started: false,
   map: sv.map || 'bairro', unlocked: sv.unlocked || 0, money: sv.money !== undefined ? sv.money : 200, aura: sv.aura || 0, stamMax: sv.stamMax || 100, inv: sv.inv || {}, buffs: sv.buffs || {}, rebirths: sv.rebirths || 0,
   unl: sv.unl || {}, trainers: sv.trainers || {}, miss: (sv.miss && sv.miss.maps) ? sv.miss : { maps: {}, done: (sv.miss && sv.miss.done) || 0 }
 };
 KEYS.forEach(k => { const s = sv.lv && sv.lv[k]; G.lv[k] = { L: s ? s.L : 1, xp: s ? s.xp : 0 }; });
 function persist() {
-  try { localStorage.setItem(SAVE, JSON.stringify({ name: G.name, skin: G.skin, shorts: G.shorts, lv: G.lv, w: G.w, money: G.money, map: G.map, unlocked: G.unlocked, aura: G.aura, stamMax: G.stamMax, inv: G.inv, buffs: G.buffs, rebirths: G.rebirths, unl: G.unl, trainers: G.trainers, miss: G.miss })); } catch (e) { }
+  try { localStorage.setItem(SAVE, JSON.stringify({ name: G.name, face: G.face, skin: G.skin, shorts: G.shorts, lv: G.lv, w: G.w, money: G.money, map: G.map, unlocked: G.unlocked, aura: G.aura, stamMax: G.stamMax, inv: G.inv, buffs: G.buffs, rebirths: G.rebirths, unl: G.unl, trainers: G.trainers, miss: G.miss })); } catch (e) { }
 }
 const maxL = () => 100;
 const need = L => Math.round(30 * Math.pow(1.07, L - 1) * (1 + (L - 1) / 12));
@@ -113,7 +113,7 @@ function makeLabel(text, color) {
 
 /* ---------- jogador ---------- */
 const P = {
-  char: new Rg.Char({ skin: G.skin, shorts: G.shorts, hair: HAIRS[0], m: bodyMap() }),
+  char: new Rg.Char({ skin: G.skin, shorts: G.shorts, hair: HAIRS[0], face: G.face, m: bodyMap() }),
   pos: V(0, 0, 17), yaw: Math.PI, aura: null, vy: 0, y: 0, ground: true, walkT: 0, amp: 0,
   state: 'free', st: null, rep: null, reps: 0, t: 0, snap: null, w: 0, cont: false, ct: 0,
   stam: 100, flexK: 0, drink: 0, drinkCd: 0, tired: false, repPeak: false, setTime: 0, combo: { n: 0, lvl: 1, t: 0 }
@@ -211,7 +211,16 @@ function popup(msg) {
     const el = $(id); el.innerHTML = '';
     arr.forEach(c => { const i = document.createElement('i'); i.style.background = c; if (c === cur) i.className = 'on'; i.onclick = () => { [...el.children].forEach(x => x.className = ''); i.className = 'on'; cb(c); }; el.appendChild(i); });
   }
-  sw('swSkin', SKINS, G.skin, c => { G.skin = c; P.char.setColors(c); });
+  const faces = () => {
+    const el = $('swFace'); el.innerHTML = '';
+    Rg.FACES.forEach((f, i) => {
+      const cv = Rg.faceThumb(i, G.skin, 46, 56); cv.title = f.n; if (i === G.face) cv.className = 'on';
+      cv.onclick = () => { [...el.children].forEach(x => x.className = ''); cv.className = 'on'; G.face = i; P.char.setFaceStyle(i); };
+      el.appendChild(cv);
+    });
+  };
+  sw('swSkin', SKINS, G.skin, c => { G.skin = c; P.char.setColors(c); faces(); });
+  faces();
   sw('swShorts', SHORTS, G.shorts, c => { G.shorts = c; P.char.setColors(null, c); });
   $('nameIn').value = G.name;
   $('go').onclick = () => {
@@ -559,7 +568,7 @@ const roomNow = () => Net.now() / 1000;
 const npcs = [];
 function makeNpc(i) {
   const r = Extras.mulberry(hashS('npc' + i));
-  const c = new Rg.Char({ skin: SKINS[(r() * SKINS.length) | 0], shorts: SHORTS[(r() * SHORTS.length) | 0], hair: HAIRS[(r() * HAIRS.length) | 0], m: {} });
+  const c = new Rg.Char({ skin: SKINS[(r() * SKINS.length) | 0], shorts: SHORTS[(r() * SHORTS.length) | 0], hair: HAIRS[(r() * HAIRS.length) | 0], face: (r() * Rg.FACES.length) | 0, m: {} });
   scene.add(c.root);
   const n = { i, c, name: NPC_NAMES[i], pos: V(0, 0, 14), yaw: 0, walkT: 0, st: null, plan: null, planKey: '', label: makeLabel(NPC_NAMES[i], '#cfe6ff'), speakT: 0, aura: null, snap: null, mode: 'free', snapT: -1 };
   n.evict = () => { npcDetach(n); n.blockSlot = n.planKey; n.label.userData.set('Pode usar!', '#9dff9d'); n.speakT = 2.5; };
@@ -572,7 +581,7 @@ function npcSetup() {
     const r = Extras.mulberry(hashS(G.map + 'f' + n.i)), idx = curIdx();
     const lvl = n.i === 2 ? 0 : clamp(.08 + idx * .07 + r() * .45, 0, 1);
     const m = {}; MUS.forEach(k => { m[k] = n.i === 2 ? 0 : clamp(lvl + (r() - .5) * .3, 0, 1); });
-    n.c.setMuscles(m);
+    n.c.setMuscles(m, true);
     if (n.aura) { n.aura.dispose(); n.aura = null; }
     const tr = Math.min(AU.length - 1, Math.floor(r() * (1.5 + idx * .5)));
     if (tr > 0) { n.aura = new Aura(tr, .7); scene.add(n.aura.group); }
@@ -668,7 +677,8 @@ const ANAT = (function () {
     ci(-48, 84, 17, 'ombros') + ci(48, 84, 17, 'ombros') +
     '<rect class="mz" data-m="peito" x="-34" y="84" width="32" height="38" rx="12"/><rect class="mz" data-m="peito" x="2" y="84" width="32" height="38" rx="12"/>' +
     [0, 1, 2, 3].map(r => [-1, 1].map(sx => '<rect class="mz" data-m="abdomen" x="' + (sx < 0 ? -21 : 2) + '" y="' + (128 + r * 18) + '" width="19" height="16" rx="5"/>').join('')).join('') +
-    el(-30, 160, 7, 24, 'obliquos', 6) + el(30, 160, 7, 24, 'obliquos', -6) +
+    el(-30, 160, 7, 24, 'obliquos', 6) + el(30, 160, 7, 24, 'obliquos', -6) + el(-37, 132, 5, 13, 'serratil', 8) + el(37, 132, 5, 13, 'serratil', -8) + el(0, 66, 10, 9, 'pescoco') +
+    el(-9, 292, 6, 30, 'adutores') + el(9, 292, 6, 30, 'adutores') +
     el(-64, 122, 11, 26, 'biceps', 8) + el(64, 122, 11, 26, 'biceps', -8) +
     el(-76, 176, 10, 28, 'antebraco', 8) + el(76, 176, 10, 28, 'antebraco', -8) +
     el(-20, 272, 18, 46, 'quadriceps') + el(20, 272, 18, 46, 'quadriceps') +
@@ -683,7 +693,7 @@ const ANAT = (function () {
     el(0, 164, 20, 14, 'lombar') +
     el(-64, 122, 11, 26, 'triceps', 8) + el(64, 122, 11, 26, 'triceps', -8) +
     el(-76, 176, 10, 28, 'antebraco', 8) + el(76, 176, 10, 28, 'antebraco', -8) +
-    el(-17, 214, 19, 20, 'posterior') + el(17, 214, 19, 20, 'posterior') + el(-20, 276, 16, 38, 'posterior') + el(20, 276, 16, 38, 'posterior') +
+    el(-17, 214, 19, 20, 'gluteos') + el(17, 214, 19, 20, 'gluteos') + el(0, 66, 10, 9, 'pescoco') + ci(-28, 106, 9, 'ombrosPost') + ci(28, 106, 9, 'ombrosPost') + el(-20, 276, 16, 38, 'posterior') + el(20, 276, 16, 38, 'posterior') +
     el(-23, 354, 12, 34, 'panturrilha') + el(23, 354, 12, 34, 'panturrilha') +
     jt(-70, 150, 'articulacoes') + jt(70, 150, 'articulacoes') + jt(-84, 208, 'tendoes') + jt(84, 208, 'tendoes') +
     jt(-22, 320, 'articulacoes') + jt(22, 320, 'articulacoes') + jt(-23, 392, 'tendoes') + jt(23, 392, 'tendoes') + '</g>';
@@ -818,7 +828,7 @@ function placeTrainers() {
   ids.forEach((id, i) => {
     const t = pool.find(x => x.id === id); if (!t) return;
     const m = {}; MUS.forEach(k => m[k] = .5 + .35 * (i / 2));
-    const c = new Rg.Char({ skin: SKINS[t.skin], shorts: SHORTS[t.shorts], hair: HAIRS[t.hair % HAIRS.length], m });
+    const c = new Rg.Char({ skin: SKINS[t.skin], shorts: SHORTS[t.shorts], hair: HAIRS[t.hair % HAIRS.length], face: (t.skin * 5 + t.hair * 3 + t.shorts) % Rg.FACES.length, m });
     scene.add(c.root);
     const lb = makeLabel(t.name.split(' ').slice(-2).join(' ') + ' ×' + t.boost, '#9dd3ff'); scene.add(lb); lb.scale.set(3.6, .6, 1);
     const ang = [1.3, -1.3, 2.6][i];
@@ -988,7 +998,7 @@ function dropRemote(u) {
   delete remotes[u];
 }
 function relRemote(r) {
-  if (r.st) { scene.add(r.c.root); r.st.leave(r.c); if (r.st.occ === r) r.st.occ = null; r.st = null; }
+  if (r.st) { r.st.group.scale.setScalar(1); r.st.group.updateMatrixWorld(true); scene.add(r.c.root); r.st.leave(r.c); if (r.st.occ === r) r.st.occ = null; r.st = null; }
 }
 Net.onLeave = u => { toast((remotes[u] ? remotes[u].name : 'Jogador') + ' saiu'); dropRemote(u); updateNetTag(); };
 Net.onClear = () => Object.values(remotes).forEach(relRemote);
@@ -996,7 +1006,7 @@ Net.onX = (u, d) => Tourney.onX(u, d);
 Net.onState = (u, d) => {
   let r = remotes[u];
   if (!r) {
-    const c = new Rg.Char({ skin: d.skin, shorts: d.shorts, hair: HAIRS[2], m: d.m ? mapObj(d.m) : {} });
+    const c = new Rg.Char({ skin: d.skin, shorts: d.shorts, hair: HAIRS[2], face: d.fc | 0, m: d.m ? mapObj(d.m) : {} });
     scene.add(c.root);
     r = remotes[u] = { uid: u, remote: true, name: d.name, c, label: makeLabel(d.name, '#9dd3ff'), aura: null, tier: -1, pos: V(d.x, 0, d.z), yaw: d.yaw, walkT: 0, amp: 0, st: null, d, tt: 0 };
     toast('🌐 ' + d.name + ' entrou na sala'); updateNetTag();
@@ -1014,6 +1024,7 @@ function updateRemotes(dt, time) {
     if (r.aura) r.aura.group.visible = here && !d.tr;
     if (d.tr) { c.tick(dt); continue; }
     if (!here) { relRemote(r); continue; }
+    c.setFaceStyle(d.fc | 0);
     if (r.tier !== d.a) { if (r.aura) r.aura.dispose(); r.aura = null; r.tier = d.a; if (d.a) { r.aura = new Aura(d.a, .7); scene.add(r.aura.group); } }
     const k = 1 - Math.exp(-12 * dt);
     const st = d.s ? stations.find(q => q.id === d.s) : null;
@@ -1022,7 +1033,8 @@ function updateRemotes(dt, time) {
     if (st && (!st.occ || st.occ === r)) {
       if (r.st !== st) { relRemote(r); r.st = st; st.occ = r; st.group.add(c.root); }
       if (r.w !== d.w) { r.w = d.w; st.setWeight(d.w); }
-      c.sz = 1; c.root.scale.setScalar(1); st.pose(c, d.e || 0, dt); c.setFace((d.e || 0) > .05 && !st.continuous ? 'effort' : 'smile');
+      c.sz = 1; c.root.scale.setScalar(1); st.group.scale.setScalar(d.sz || 1); st.group.updateMatrixWorld(true);   // mesmo tamanho de quando está livre
+      st.pose(c, d.e || 0, dt); c.setFace((d.e || 0) > .05 && !st.continuous ? 'effort' : 'smile');
       r.pos.copy(st.useW);
     } else {
       relRemote(r);
@@ -1045,7 +1057,7 @@ function netTick(dt) {
   if (!Net.role) return;
   netT += dt; if (netT < .08) return; netT = 0;
   const rp = P.char.root.getWorldPosition(new T.Vector3());
-  const d = { name: G.name, skin: G.skin, shorts: G.shorts, map: curMap.id, x: rp.x, z: rp.z, yaw: P.yaw, amp: P.amp, run: !!(keys.ShiftLeft || keys.ShiftRight), a: G.aura, sz: +sizeOf().toFixed(3), tr: P.state === 'tour' ? 1 : 0 };
+  const d = { name: G.name, skin: G.skin, shorts: G.shorts, map: curMap.id, x: rp.x, z: rp.z, yaw: P.yaw, amp: P.amp, run: !!(keys.ShiftLeft || keys.ShiftRight), a: G.aura, fc: G.face, sz: +sizeOf().toFixed(3), tr: P.state === 'tour' ? 1 : 0 };
   if (netPrev) { const dtp = Math.max(.05, (performance.now() - netPrev.t) / 1000); d.vx = +((rp.x - netPrev.x) / dtp).toFixed(2); d.vz = +((rp.z - netPrev.z) / dtp).toFixed(2); } else { d.vx = 0; d.vz = 0; }
   netPrev = { x: rp.x, z: rp.z, t: performance.now() };
   if (P.state === 'ex' && P.st) { d.s = P.st.id; d.e = +(P.eNow || 0).toFixed(3); d.w = P.w; }

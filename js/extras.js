@@ -31,7 +31,12 @@ const TIERS = [
   { n: 3, key: 'trapezio', txt: 'Trapézio + treino "Encolhimento"' },
   { n: 6, key: 'obliquos', txt: 'Oblíquos + treino "Flexão lateral"' },
   { n: 9, key: 'lombar', txt: 'Lombar + treino "Bom dia"' },
-  { n: 12, key: 'porte', txt: 'Crescimento: a "Suspensão" aumenta o tamanho do personagem' }
+  { n: 12, key: 'porte', txt: 'Crescimento: a "Suspensão" aumenta o tamanho do personagem' },
+  { n: 15, key: 'pescoco', txt: 'Pescoço + treino "Cinta de pescoço"' },
+  { n: 18, key: 'gluteos', txt: 'Glúteos + treino "Elevação pélvica"' },
+  { n: 21, key: 'adutores', txt: 'Adutores + treino "Cadeira adutora"' },
+  { n: 24, key: 'serratil', txt: 'Serrátil + treino "Pullover"' },
+  { n: 27, key: 'ombrosPost', txt: 'Ombro posterior + treino "Voador inverso"' }
 ];
 
 /* 16 missões fixas por academia (o jogador sorteia 5 delas) */
